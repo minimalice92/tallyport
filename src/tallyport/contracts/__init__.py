@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Final
 
-CONTRACT_VERSION: Final = 2  # v2: Command.ROTATE_KEY
+CONTRACT_VERSION: Final = 2  # v2: Command.ROTATE_KEY, cipher.DatabaseBusy
 
 # Files under the freeze (paths relative to src/tallyport). tests/contracts checks them.
 FROZEN_FILES: Final = (
