@@ -38,6 +38,9 @@ class Command(StrEnum):
     REMOVE = "remove"  # --item ID [--keep-data] --status-file F : /item/remove, archive
     STATUS = "status"  # --status-file F : health summary, no Plaid calls
     CHECK_UPDATE = "check-update"  # --status-file F : GitHub release feed, once a day
+    # --status-file F : rotate the database key (Options > Advanced). No Plaid calls;
+    # holds the sync mutex, exits SKIPPED_RUNNING if a sync holds it. Added in contract v2.
+    ROTATE_KEY = "rotate-key"
 
 
 class Trigger(StrEnum):
