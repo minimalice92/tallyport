@@ -16,11 +16,13 @@ the first frame). The engine is built for that run id and only commits banks.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Protocol
 
 from tallyport.branding import Identity
 from tallyport.contracts.services import LinkSession, SyncEngine, UpdateChecker
 from tallyport.contracts.settings import SettingsStore
+from tallyport.contracts.storage import Rebuilder
 from tallyport.contracts.worker import AccountMatch, BankStatus
 
 
@@ -91,7 +93,45 @@ class WorkerServices(Protocol):
     # --- updates -------------------------------------------------------------------------
     def update_checker(self) -> UpdateChecker: ...
 
+    # --- database maintenance (the worker holds the sync mutex for each) ------------------
+    def finish_interrupted_rotation(self) -> bool:
+        """Before `open()`: if a key rotation was interrupted, keep only the key that
+        opens the file (lane B: dbkey.finish_interrupted_rotation). True if it changed
+        anything. Raises SecretUnavailable (or a key error) if no stored key opens it."""
+        ...
+
+    def rotate_database_key(self) -> None:
+        """Close the worker's own connection, re-encrypt with a new random key (lane B:
+        dbkey.rotate_database_key), reopen. Raises DatabaseInUseError or
+        KeyRotationError (translated from lane B's DatabaseInUse / RotationFailed)."""
+        ...
+
+    def rebuilder(self) -> Rebuilder:
+        """Re-derives normalized tables from plaid_json (N9). Its `rebuild` raises
+        ValueError for a table it doesn't know."""
+        ...
+
+    def import_upstream(self, ini: Path, db: Path, *, secure_delete: bool) -> list[BankStatus]:
+        """One-time import from plaid-sync (F18): tokens to Credential Manager, data to
+        the database, each token checked with the provider's get_item. Returns one
+        line per imported connection. Raises ImportFailedError for an unusable INI or
+        database; with secure_delete, offers nothing interactive: it deletes the INI
+        and every .bkp file securely after a complete import."""
+        ...
+
 
 class ServicesNotWired(RuntimeError):
     """The real services are wired at the integration gate; until then the packed
     worker has nothing to run against. Exits INTERNAL with this logged."""
+
+
+class DatabaseInUseError(RuntimeError):
+    """Another program has the database open, so the key can't be rotated now."""
+
+
+class KeyRotationError(RuntimeError):
+    """The rotation didn't complete; the store keeps the key that opens the file."""
+
+
+class ImportFailedError(RuntimeError):
+    """The plaid-sync files couldn't be imported; nothing was half-written."""
