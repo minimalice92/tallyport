@@ -48,3 +48,18 @@ def test_tray_and_window(wx_app: Any, services: Services) -> None:
     app.controller.sync_now()
     pump(wx_app, 300)
     app.quit()
+
+
+def test_assign_dialog(wx_app: Any, services: Services) -> None:
+    from tallyport.ui.connections import AssignModel
+    from tallyport.ui.wxui.connections import AssignDialog
+
+    bank = services.data.status().bank("item_tartan")
+    assert bank is not None
+    m = AssignModel.build(bank, services.data.accounts("item_tartan"), services.data.groups())
+    dlg = AssignDialog(None, m)
+    dlg.Show()
+    pump(wx_app, 200)
+    dlg._collect()
+    assert m.validate() == []
+    dlg.Destroy()
