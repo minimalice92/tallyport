@@ -126,7 +126,6 @@ def test_windowed_build_gets_log_streams(tmp_path: Path, monkeypatch: pytest.Mon
         sys.stdout.flush()
         sys.stderr.write("to stderr\n")
         assert sys.stdout.writable()
-        assert logging.raiseExceptions is False
         text = _read(setup)
         assert "printed access-sandbox-[redacted]" in text
         assert "partial line" in text
@@ -152,3 +151,80 @@ def test_restore_puts_everything_back(tmp_path: Path) -> None:
 def test_unknown_process_name_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         setup_logging("nope", identity=IDENT, local_appdata=str(tmp_path))
+
+
+# --- R2 findings ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("process", ["cli", "worker"])
+def test_formatting_error_never_reaches_stderr(
+    tmp_path: Path, process: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setup = setup_logging(process, identity=IDENT, local_appdata=str(tmp_path))
+    try:
+        logging.getLogger("x").info("exchanged %d", TOKEN)  # wrong format for the argument
+        logging.getLogger("x").info("two %s %s", TOKEN)  # too few arguments
+        text = _read(setup)
+    finally:
+        setup.restore()
+    err = capsys.readouterr()
+    assert err.err == "" and err.out == ""
+    assert "0a1b2c3d-0000" not in text
+    assert "log message could not be formatted" in text
+
+
+def test_handler_error_writes_a_notice_not_the_record(started: LoggingSetup) -> None:
+    record = logging.LogRecord("x", logging.INFO, "p.py", 7, "secret %s", (TOKEN,), None)
+    started.handler.handleError(record)
+    text = _read(started)
+    assert "logging error in x at p.py:7" in text
+    assert "0a1b2c3d-0000" not in text
+
+
+def test_records_are_scrubbed_for_every_handler(started: LoggingSetup) -> None:
+    seen: list[logging.LogRecord] = []
+
+    class Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record)
+
+    extra = Collect()
+    logging.getLogger().addHandler(extra)
+    try:
+        logging.getLogger("lane_b.extra").warning("token %s", TOKEN)
+    finally:
+        logging.getLogger().removeHandler(extra)
+    assert seen and seen[0].args is None
+    assert "0a1b2c3d-0000" not in seen[0].getMessage()
+
+
+def test_unraisable_exceptions_go_to_the_log(started: LoggingSetup) -> None:
+    class Leaky:
+        def __del__(self) -> None:
+            raise RuntimeError(f"cleanup failed with {TOKEN}")
+
+    obj = Leaky()
+    del obj
+    import gc
+
+    gc.collect()
+    text = _read(started)
+    assert "unraisable exception" in text
+    assert "RuntimeError" in text and "0a1b2c3d-0000" not in text
+
+
+def test_unraisable_hook_without_exception(started: LoggingSetup) -> None:
+    from types import SimpleNamespace
+
+    sys.unraisablehook(
+        SimpleNamespace(  # type: ignore[arg-type]
+            exc_type=None, exc_value=None, exc_traceback=None, err_msg=None, object=None
+        )
+    )
+    assert "unraisable exception: Exception ignored" in _read(started)
+
+
+def test_restore_puts_hooks_and_factory_back(tmp_path: Path) -> None:
+    before = (sys.unraisablehook, logging.getLogRecordFactory(), logging.raiseExceptions)
+    setup_logging("cli", identity=IDENT, local_appdata=str(tmp_path)).restore()
+    assert (sys.unraisablehook, logging.getLogRecordFactory(), logging.raiseExceptions) == before

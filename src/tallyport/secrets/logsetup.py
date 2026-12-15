@@ -4,14 +4,19 @@
 Call `setup_logging("worker")` (or "tray", "cli") as the first thing in `main`:
 
 - Logs go to `%LOCALAPPDATA%\\<app-id>\\logs\\<process>.log`, rotated, UTF-8. The
-  root logger gets this one handler and no other, and its formatter runs the final
-  text, traceback included, through the scrubber.
+  root logger gets this one handler and no other.
+- Scrubbing happens twice: a log record factory formats and scrubs every record's
+  message where it is made (so any handler sees only scrubbed text, and a message
+  whose arguments don't fit becomes a notice, not an error), and the handler's
+  formatter scrubs the final text again, traceback included.
+- `logging.raiseExceptions` is off in every build: logging's own error report would
+  print the raw record to stderr. A handler error writes a fixed notice to the log.
 - Windowed builds have `sys.stdout` and `sys.stderr` = None. They are replaced by
   streams that write to the log (scrubbed), so a stray print or warning can't crash
   the process. A console build keeps its real streams untouched: MCP over stdio
   needs stdout for protocol messages only, and nothing here writes to it.
-- `sys.excepthook` and `threading.excepthook` write any unhandled exception to the
-  log as CRITICAL, scrubbed, instead of to a missing console.
+- `sys.excepthook`, `threading.excepthook` and `sys.unraisablehook` write any
+  unhandled or unraisable exception to the log, scrubbed, never to a console.
 - Python warnings are captured into the log.
 """
 
@@ -65,6 +70,57 @@ class ScrubbingFormatter(logging.Formatter):
         return self.scrubber.scrub(super().formatException(ei))
 
 
+class ScrubbedFileHandler(logging.handlers.RotatingFileHandler):
+    """Rotating file handler whose error path never prints the record. logging's
+    default handleError writes the raw message and arguments to stderr; this one
+    writes a fixed, argument-free notice to the log file itself."""
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        try:
+            if self.stream is not None:
+                self.stream.write(
+                    f"{record.levelname} logging error in {record.name} at "
+                    f"{record.pathname}:{record.lineno}; the record was dropped\n"
+                )
+                self.flush()
+        except Exception:  # noqa: S110 (nowhere left to report it)
+            pass
+
+
+def _scrubbing_record_factory(
+    previous: Callable[..., logging.LogRecord], scrubber: Scrubber
+) -> Callable[..., logging.LogRecord]:
+    """Scrub every record where it is made, so any handler (ours, a library's, a test's)
+    only ever sees scrubbed text. The message is formatted once here; a message whose
+    arguments don't fit its format becomes a scrubbed notice instead of an error."""
+
+    def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        record = previous(*args, **kwargs)
+        try:
+            text = record.getMessage()
+        except Exception:
+            text = f"[log message could not be formatted] {record.msg!s}"
+        record.msg = scrubber.scrub(text)
+        record.args = None
+        return record
+
+    return factory
+
+
+def _unraisable_hook(logger: logging.Logger) -> Callable[[Any], None]:
+    def hook(unraisable: Any) -> None:
+        exc = unraisable.exc_value
+        logger.error(
+            "unraisable exception: %s",
+            unraisable.err_msg or "Exception ignored",
+            exc_info=(unraisable.exc_type, exc, unraisable.exc_traceback)
+            if exc is not None
+            else None,
+        )
+
+    return hook
+
+
 class _LogStream(io.TextIOBase):
     """Stands in for a missing sys.stdout or sys.stderr in a windowed build."""
 
@@ -106,6 +162,8 @@ class LoggingSetup:
             root.addHandler(h)
         root.setLevel(self._saved["level"])
         sys.excepthook = self._saved["excepthook"]
+        sys.unraisablehook = self._saved["unraisablehook"]
+        logging.setLogRecordFactory(self._saved["record_factory"])
         threading.excepthook = self._saved["threading_excepthook"]
         sys.stdout = self._saved["stdout"]
         sys.stderr = self._saved["stderr"]
@@ -158,7 +216,7 @@ def setup_logging(
     log_dir.mkdir(parents=True, exist_ok=True)
     path = log_dir / f"{process}.log"
 
-    handler = logging.handlers.RotatingFileHandler(
+    handler = ScrubbedFileHandler(
         path, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS, encoding="utf-8"
     )
     handler.setFormatter(ScrubbingFormatter(scr))
@@ -168,6 +226,8 @@ def setup_logging(
         "handlers": list(root.handlers),
         "level": root.level,
         "excepthook": sys.excepthook,
+        "unraisablehook": sys.unraisablehook,
+        "record_factory": logging.getLogRecordFactory(),
         "threading_excepthook": threading.excepthook,
         "stdout": sys.stdout,
         "stderr": sys.stderr,
@@ -178,19 +238,20 @@ def setup_logging(
         root.removeHandler(h)
     root.addHandler(handler)
     root.setLevel(LEVELS.get(level, logging.INFO))
+    logging.setLogRecordFactory(_scrubbing_record_factory(saved["record_factory"], scr))
+    # Never let logging report its own errors on stderr: that report carries the raw
+    # message and arguments. Errors go to the log as a notice (ScrubbedFileHandler).
+    logging.raiseExceptions = False
 
     crash = logging.getLogger("crash")
     sys.excepthook = _crash_hook(crash)
     threading.excepthook = _thread_hook(crash)
+    sys.unraisablehook = _unraisable_hook(crash)
 
-    windowed = sys.stdout is None or sys.stderr is None
     if sys.stdout is None:
         sys.stdout = _stream(logging.getLogger("stdout"), logging.INFO)
     if sys.stderr is None:
         sys.stderr = _stream(logging.getLogger("stderr"), logging.WARNING)
-    if windowed:
-        # logging's own "--- Logging error ---" report goes to stderr; never fail on it.
-        logging.raiseExceptions = False
     logging.captureWarnings(True)
     log.info("logging started for %s", process)
     return LoggingSetup(path, handler, saved)

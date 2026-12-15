@@ -202,3 +202,72 @@ def test_idempotent() -> None:
     for text in samples:
         once = scrub(text)
         assert scrub(once) == once
+
+
+# --- R2 findings ------------------------------------------------------------------------
+
+PREFIXES = ["b", "B", "r", "R", "u", "U", "f", "F", "rb", "br", "Rb", "bR"]
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_string_prefixes_under_secret_names(prefix: str) -> None:
+    for text in (
+        f"{{'secret': {prefix}'abcdefgh123'}}",
+        f'{{"secret": {prefix}"abcdefgh123"}}',
+        f"passphrase={prefix}'abcdefgh123' and token={prefix}'abcdefgh123'",
+        f"secret={prefix}'abcdefgh123'",
+    ):
+        out = scrub(text)
+        assert "abcdefgh123" not in out, (text, out)
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_string_prefixes_under_bank_data_names(prefix: str) -> None:
+    out = scrub(f"{{'name': {prefix}'Fake Coffee Shop', 'amount': {prefix}'12.34'}}")
+    assert "Fake Coffee" not in out and "12.34" not in out
+
+
+def test_passphrase_and_password_to_end_of_line() -> None:
+    out = scrub("passphrase=correct horse battery not real\nnext line kept")
+    assert "horse" not in out and "battery" not in out
+    assert out.endswith("next line kept")
+    out = scrub("password: b'hunter2hunter' and more words")
+    assert "hunter2" not in out and "more words" not in out
+
+
+def test_escaped_keys_inside_a_json_string() -> None:
+    text = r'{"body": "{\"secret\": \"abc-not-real\", \"amount\": 12.34}"}'
+    out = scrub(text)
+    assert "abc-not-real" not in out and "12.34" not in out
+
+
+@pytest.mark.parametrize(
+    "value", ["['abc-not-real', 'def-not-real']", "('abc-not-real',)", '["abc-not-real"]']
+)
+def test_sequences_under_secret_names(value: str) -> None:
+    for text in (f"{{'access_token': {value}}}", f'{{"secret": {value}}}'):
+        out = scrub(text)
+        assert "not-real" not in out, (text, out)
+
+
+def test_no_stray_bracket_after_a_redacted_token() -> None:
+    assert scrub("GET /x?token=link-sandbox-abc&x=1") == f"GET /x?token={REDACTED}&x=1"
+    assert scrub("token=link-sandbox-abc") == f"token={REDACTED}"
+
+
+def test_registered_value_in_encoded_forms() -> None:
+    s = Scrubber()
+    value = 'p@ss wörd/"not real"'
+    s.register(value)
+    import json as _json
+    import urllib.parse as up
+
+    for form in (
+        up.quote(value, safe=""),
+        up.quote(value),
+        up.quote_plus(value),
+        _json.dumps(value)[1:-1],
+        repr(value)[1:-1],
+        repr(value.encode("utf-16-le"))[2:-1],
+    ):
+        assert s.scrub(f"x {form} y") == f"x {REDACTED} y", form

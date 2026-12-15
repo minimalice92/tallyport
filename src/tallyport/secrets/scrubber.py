@@ -24,8 +24,10 @@ IDs, endpoint names and timings. Over-redaction is preferred to a leak.
 
 from __future__ import annotations
 
+import json
 import re
 import threading
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
@@ -119,29 +121,43 @@ def _name_alternation(names: tuple[str, ...]) -> str:
 _SECRET_ALT = _name_alternation(SECRET_NAMES)
 _BANK_ALT = _name_alternation(BANK_DATA_NAMES)
 
-# A JSON or repr value: a quoted string, or a scalar (number, true, false, null, None).
-_QUOTED_VALUE = r"(?P<vq>[\"'])(?:(?!(?P=vq))[^\\]|\\.)*(?P=vq)"
+# Names whose value is redacted to the end of the line in name=value text, since a
+# typed passphrase may hold spaces.
+LINE_SECRET_NAMES: Final = ("password", "passphrase", "backup_passphrase")
+_LINE_ALT = _name_alternation(LINE_SECRET_NAMES)
+
+# Values after a key. Order matters: escaped quotes (JSON inside a JSON string), then
+# quoted strings with an optional Python prefix (b'', r'', rb'', u'', f''), then, for
+# secret names, a list or tuple, then a scalar (number, true, false, null, None).
+_ESCAPED_VALUE = r"(?P<evq>\\[\"'])(?:(?!(?P=evq)).)*?(?P=evq)"
+_QUOTED_VALUE = r"(?:[bBrRuUfF]{1,2})?(?P<vq>[\"'])(?:(?!(?P=vq))[^\\]|\\.)*(?P=vq)"
+_SEQUENCE_VALUE = r"\[[^\]]*\]|\([^)]*\)"
 _SCALAR_VALUE = r"[-+]?[\w.]+(?:\([^)]*\))?"  # 12.34, null, None, Decimal('12.34')
 _NOT_DONE = r"(?!\[redacted\])"  # keeps scrub() idempotent
+# An unquoted name=value value: up to a separator, but a "[redacted]" left by an
+# earlier rule is part of it (no stray "]").
+_BARE_VALUE = r"(?:Bearer\s+)?(?:\[redacted\]|[^\s,;&'\"}\])\[])+"
 
 
-def _quoted_key(alternation: str) -> re.Pattern[str]:
+def _quoted_key(alternation: str, *, sequences: bool) -> re.Pattern[str]:
+    values = [_ESCAPED_VALUE, _QUOTED_VALUE]
+    if sequences:
+        values.append(_SEQUENCE_VALUE)
+    values.append(_SCALAR_VALUE)
     return re.compile(
-        r"(?P<head>(?P<kq>[\"'])(?:"
+        r"(?P<head>(?P<kq>\\?[\"'])(?:"
         + alternation
         + r")(?P=kq)\s*:\s*)"
         + _NOT_DONE
         + r"(?:"
-        + _QUOTED_VALUE
-        + r"|"
-        + _SCALAR_VALUE
+        + "|".join(values)
         + r")",
         re.IGNORECASE,
     )
 
 
 def _quoted_key_sub(m: re.Match[str]) -> str:
-    quote = m.group("vq") or '"'
+    quote = m.group("evq") or m.group("vq") or '"'
     return f"{m.group('head')}{quote}{REDACTED}{quote}"
 
 
@@ -172,9 +188,19 @@ RULES: Final[tuple[Rule, ...]] = (
     Rule(
         "secret_in_quoted_key",
         "JSON or repr value under a secret name, e.g. {'secret': '...'}",
-        _quoted_key(_SECRET_ALT),
+        _quoted_key(_SECRET_ALT, sequences=True),
         _quoted_key_sub,
         '{"client_id": "fake-client-not-real", "secret": "test-secret-not-real"}',
+    ),
+    Rule(
+        "line_secret_to_end_of_line",
+        "password= and passphrase= values in plain text, to the end of the line",
+        re.compile(
+            r"(?P<head>(?<![\w-])(?:" + _LINE_ALT + r")\s*[=:]\s*)[^\r\n]+",
+            re.IGNORECASE,
+        ),
+        lambda m: f"{m.group('head')}{REDACTED}",
+        "user set passphrase=correct horse battery not real",
     ),
     Rule(
         "secret_in_name_value",
@@ -185,8 +211,8 @@ RULES: Final[tuple[Rule, ...]] = (
             + r")\s*[=:]\s*)"
             + _NOT_DONE
             + r"(?:"
-            + _QUOTED_VALUE
-            + r"|(?:Bearer\s+)?[^\s,;&'\"}\])]+)",
+            + "|".join((_ESCAPED_VALUE, _QUOTED_VALUE, _BARE_VALUE))
+            + r")",
             re.IGNORECASE,
         ),
         lambda m: f"{m.group('head')}{REDACTED}",
@@ -216,11 +242,25 @@ RULES: Final[tuple[Rule, ...]] = (
     Rule(
         "bank_data_in_quoted_key",
         "Amounts, balances, account numbers and transaction text in dumped responses",
-        _quoted_key(_BANK_ALT),
+        _quoted_key(_BANK_ALT, sequences=False),
         _quoted_key_sub,
         '{"amount": 12.34, "name": "Fake Coffee", "mask": "0000"}',
     ),
 )
+
+
+def _encoded_forms(value: str) -> set[str]:
+    """The value as it may appear in a log: as is, URL-encoded, JSON-escaped, as a
+    Python repr, and as the repr of its UTF-16-LE bytes (the credential blob)."""
+    return {
+        value,
+        urllib.parse.quote(value, safe=""),
+        urllib.parse.quote(value),
+        urllib.parse.quote_plus(value),
+        json.dumps(value)[1:-1],
+        repr(value)[1:-1],
+        repr(value.encode("utf-16-le"))[2:-1],
+    }
 
 
 class Scrubber:
@@ -237,10 +277,11 @@ class Scrubber:
         registers every value it reads or writes; call it for any other secret too."""
         if value is None or len(value) < MIN_REGISTERED_LENGTH:
             return
+        forms = {f for f in _encoded_forms(value) if len(f) >= MIN_REGISTERED_LENGTH}
         with self._lock:
-            if value in self._values:
+            if forms <= self._values:
                 return
-            self._values = self._values | {value}
+            self._values = self._values | forms
             ordered = sorted(self._values, key=len, reverse=True)
             self._literal = re.compile("|".join(re.escape(v) for v in ordered))
 
