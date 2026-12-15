@@ -55,6 +55,13 @@ MAX_P: Final = 16
 
 _STAMP_FORMAT: Final = "%Y%m%dT%H%M%SZ"
 
+# Schema of tokens.db, a private container inside each backup file. It is not the
+# app's database, so it is not a migration; it changes only with a new format.
+TOKEN_STORE_SCHEMA: Final = (
+    "CREATE TABLE tokens (item_id TEXT PRIMARY KEY, access_token TEXT NOT NULL)",
+    "CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)",
+)
+
 
 class BackupError(Exception):
     """Base class. Messages never contain a passphrase, key or token."""

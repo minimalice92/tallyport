@@ -14,8 +14,8 @@ import pytest
 from tallyport.backup import format as fmt
 from tallyport.branding import identity
 from tallyport.contracts.services import BACKUP_FORMAT_VERSION
+from tallyport.secrets.dbkey import read_key
 from tallyport.storage import cipher, migrations
-from tallyport.storage.keys import load_key
 from tallyport.testing.fakes import MemorySecretStore
 from tests.backup.helpers import FIXTURE_PASSPHRASE, ITEMS_WITH_TOKENS, fake_token, make_service
 from tests.backup.make_format_fixture import fixture_path
@@ -41,8 +41,9 @@ def test_old_format_restores_and_migrates(version: int, tmp_path: Path) -> None:
     for item_id in ITEMS_WITH_TOKENS:
         assert store.get(IDENT.cred_item(item_id)) == fake_token(item_id)
 
-    key = load_key(store, IDENT)
-    assert key is not None
+    stored = read_key(store, IDENT)
+    assert stored is not None
+    key = stored.current
     conn = cipher.open_encrypted(db, key)
     try:
         assert migrations.current_version(conn) == info.schema_version

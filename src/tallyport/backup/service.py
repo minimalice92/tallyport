@@ -40,10 +40,9 @@ from tallyport.backup.format import (
 from tallyport.branding import Identity, identity
 from tallyport.contracts.platform import SecretStore, SecretUnavailable
 from tallyport.contracts.services import BACKUP_FORMAT_VERSION, BackupInfo
+from tallyport.secrets import dbkey
 from tallyport.secrets import keys as secret_keys
 from tallyport.storage import cipher, migrations
-from tallyport.storage.db import open_database
-from tallyport.storage.keys import KeyInvalid, create_key, load_key
 
 log = logging.getLogger(__name__)
 
@@ -170,7 +169,7 @@ class SqlBackupService:
         return self._info(dest, manifest)
 
     def _export_database(self, dest: Path, derived: DerivedKeys) -> tuple[int, list[str]]:
-        conn = open_database(self.store, path=self.db_path, ident=self.ident)
+        conn = dbkey.open_database(self.db_path, self.store, self.ident)
         seen: dict[str, Any] = {}
 
         def read_ids() -> None:
@@ -200,10 +199,8 @@ class SqlBackupService:
         try:
             conn.execute("PRAGMA journal_mode = DELETE")  # one self-contained file
             conn.execute("BEGIN")
-            conn.execute(
-                "CREATE TABLE tokens (item_id TEXT PRIMARY KEY, access_token TEXT NOT NULL)"
-            )
-            conn.execute("CREATE TABLE meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            for statement in fmt.TOKEN_STORE_SCHEMA:
+                conn.execute(statement)
             conn.executemany("INSERT INTO tokens VALUES (?, ?)", sorted(tokens.items()))
             conn.executemany(
                 "INSERT INTO meta VALUES (?, ?)", sorted(manifest.authenticated_fields().items())
@@ -313,16 +310,30 @@ class SqlBackupService:
         return self._info(path, manifest)
 
     def _live_key(self) -> bytes:
-        """The key the restored database will use: the stored one if readable, else
-        a new one (the old database could not be opened anyway)."""
+        """The key the restored database will use (rotation-aware, lane B's dbkey).
+
+        - A readable stored key is kept, so the database moved aside stays readable.
+        - An interrupted rotation is settled first on the key that opens the current
+          database; if neither does, or there is no database, on the newer key.
+        - A missing or unreadable key is replaced by a new one: the current
+          database could not be opened with it anyway (recovery screen, F31)."""
         target = self.ident.cred_db_key
         try:
-            key = load_key(self.store, self.ident)
-        except SecretUnavailable, KeyInvalid:
+            stored = dbkey.read_key(self.store, self.ident)
+        except SecretUnavailable:
             log.warning("database key unreadable; a new key is made for the restore")
             self.store.delete(target)
-            key = None
-        return key if key is not None else create_key(self.store, self.ident)
+            stored = None
+        if stored is None:
+            return dbkey.create_key(self.store, self.ident)
+        if stored.rotating:
+            try:
+                dbkey.finish_interrupted_rotation(self.db_path, self.store, self.ident)
+            except cipher.WrongKeyError, cipher.DatabaseError, OSError:
+                self.store.set(target, dbkey.encode_key(stored.current))
+            settled = dbkey.read_key(self.store, self.ident)
+            return settled.current if settled is not None else stored.current
+        return stored.current
 
     def _swap_in(self, fresh: Path) -> None:
         """Move the current database (with its WAL files) aside, then the new one in."""
