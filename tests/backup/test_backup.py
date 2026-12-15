@@ -23,9 +23,9 @@ from tallyport.backup import format as fmt
 from tallyport.branding import identity
 from tallyport.contracts.platform import SecretUnavailable
 from tallyport.contracts.services import BACKUP_FORMAT_VERSION, BackupService
+from tallyport.secrets.dbkey import encode_rotating, read_key
 from tallyport.secrets.scrubber import default_scrubber
 from tallyport.storage import cipher, migrations
-from tallyport.storage.keys import load_key
 from tallyport.testing.fakes import MemorySecretStore
 from tests.backup.helpers import (
     FIXTURE_PASSPHRASE,
@@ -122,8 +122,10 @@ def test_restore_on_second_pc_brings_back_every_connection(
     for item_id in ITEMS_WITH_TOKENS:
         assert new_store.get(IDENT.cred_item(item_id)) == fake_token(item_id)
     assert new_store.get(IDENT.cred_backup_passphrase) == FIXTURE_PASSPHRASE
-    key = load_key(new_store, IDENT)
-    assert key is not None and key != bytes.fromhex("7a" * 32)
+    stored = read_key(new_store, IDENT)
+    assert stored is not None
+    key = stored.current
+    assert key != bytes.fromhex("7a" * 32)
     assert counts(new_db, key) == before
     # A single file: no WAL left behind to confuse the next open.
     assert not Path(f"{new_db}-wal").exists()
@@ -163,7 +165,8 @@ def test_restore_over_existing_database_keeps_it_aside(
 
     service.restore(info.path, FIXTURE_PASSPHRASE)
 
-    assert load_key(store, IDENT) == key  # the stored key is kept
+    stored = read_key(store, IDENT)
+    assert stored is not None and stored.current == key  # the stored key is kept
     aside = list(db.parent.glob(db.name + fmt_before()))
     assert len(aside) == 1
     assert counts(aside[0], key)["transactions"] == counts(db, key)["transactions"]
@@ -342,3 +345,25 @@ def test_prune_keeps_at_least_one(service: SqlBackupService, tmp_path: Path) -> 
     made = [service.back_up(folder).path for _ in range(2)]
     assert service.prune(folder, 0) == [made[0]]
     assert service.prune(tmp_path / "missing", 3) == []
+
+
+@pytest.mark.parametrize("live_db", [True, False])
+def test_restore_settles_an_interrupted_rotation(
+    service: SqlBackupService, db: Path, tmp_path: Path, live_db: bool
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    old = bytes.fromhex("7a" * 32)
+    new = bytes.fromhex("5c" * 32)
+    store = make_store()
+    store.values[IDENT.cred_db_key] = encode_rotating(new, old)  # the file still opens with old
+    target = db if live_db else tmp_path / "pc2" / "live.db"
+    if live_db:  # a backup also works mid-rotation
+        assert make_service(store, target).back_up(tmp_path / "b2").item_count == 3
+    make_service(store, target).restore(info.path, FIXTURE_PASSPHRASE)
+    settled = read_key(store, IDENT)
+    assert settled is not None and not settled.rotating
+    assert settled.current == (old if live_db else new)
+    assert counts(target, settled.current)["items"] == 4
+    if live_db:
+        aside = list(db.parent.glob(db.name + fmt_before()))
+        assert counts(aside[0], old)["items"] == 4
