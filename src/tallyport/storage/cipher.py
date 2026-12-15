@@ -28,6 +28,14 @@ class WrongKeyError(Exception):
     """The key does not open this database (or the file is not a database)."""
 
 
+class DatabaseBusy(Exception):
+    """Another connection held a lock past the busy timeout: retry later. Never a
+    reason to open the recovery screen (R2)."""
+
+
+_BUSY = re.compile(r"\b(locked|busy)\b", re.I)
+
+
 def _key_sql(key: bytes) -> str:
     if len(key) != KEY_BYTES:
         raise ValueError("database key must be 32 bytes")
@@ -56,7 +64,10 @@ def open_encrypted(path: Path | str, key: bytes, *, read_only: bool = False) -> 
             conn.execute("PRAGMA journal_mode = WAL")
     except sqlcipher3.DatabaseError as ex:
         conn.close()
-        raise WrongKeyError(str(ex)) from None
+        text = str(ex)
+        if _BUSY.search(text):
+            raise DatabaseBusy(text) from None
+        raise WrongKeyError(text) from None
     return conn
 
 
