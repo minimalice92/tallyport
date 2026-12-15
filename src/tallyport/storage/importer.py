@@ -30,7 +30,7 @@ import os
 import secrets
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
 
@@ -184,11 +184,15 @@ def import_upstream(
     *,
     app_version: str,
     ident: Identity | None = None,
+    upstream_db: Path | None = None,
 ) -> ImportResult:
-    """Run the import. `table_maps` maps a Tallyport table to the field map for one
-    stored Plaid object of that table (the product modules' maps)."""
+    """Run the import. `upstream_db` overrides the INI's dbfile. `table_maps` maps a
+    Tallyport table to the field map for one stored Plaid object of that table (the
+    product modules' maps)."""
     ident = ident or identity()
     config = read_config(ini_path)
+    if upstream_db is not None:
+        config = replace(config, dbfile=upstream_db)
     result = ImportResult()
     env = _ENVIRONMENTS.get(config.environment)
     if env is None:
@@ -240,6 +244,45 @@ def import_upstream(
     finally:
         upstream.close()
     result.leftovers = leftovers(ini_path, config)
+    return result
+
+
+def run_import_command(
+    ini_path: Path,
+    conn: Any,
+    store: SecretStore,
+    get_item: Callable[[str], RawResponse],
+    table_maps: Mapping[str, TableMap],
+    *,
+    app_version: str,
+    upstream_db: Path | None = None,
+    delete_leftovers: bool = False,
+) -> ImportResult:
+    """Entry point for the worker's `import-upstream` command (contract v3).
+
+    `conn` is the app's open database, `get_item` the provider's get_item (injected:
+    this module never imports provider code), `table_maps` the product modules'
+    maps by table. With delete_leftovers (`--secure-delete`) every plain-text
+    leftover is securely deleted after a successful import; one that can't be
+    deleted is kept and reported as `not_deleted:<file name>`."""
+    result = import_upstream(
+        ini_path,
+        DbSyncWriter(conn),
+        store,
+        get_item,
+        table_maps,
+        app_version=app_version,
+        upstream_db=upstream_db,
+    )
+    if delete_leftovers:
+        kept = []
+        for path in result.leftovers:
+            try:
+                secure_delete(path)
+            except OSError:
+                kept.append(path)
+                result.warnings.append(f"not_deleted:{path.name}")
+        result.leftovers = kept
     return result
 
 
@@ -382,5 +425,6 @@ __all__: Sequence[str] = (
     "import_upstream",
     "leftovers",
     "read_config",
+    "run_import_command",
     "secure_delete",
 )

@@ -323,3 +323,42 @@ def test_leftovers_and_secure_delete(tmp_path: Path) -> None:
     f.write_bytes(b"access-sandbox-abc" * 100000)
     secure_delete(f)
     assert not f.exists()
+
+
+def test_worker_entry_point_with_secure_delete(tmp_path: Path) -> None:
+    from tallyport.storage.importer import run_import_command
+
+    ini = upstream(tmp_path)
+    moved = tmp_path / "elsewhere.db"
+    (tmp_path / "transactions.db").rename(moved)
+    conn = open_plain_for_tests()
+    migrations.apply_pending(conn, "test")
+    res = run_import_command(
+        ini,
+        conn,
+        MemorySecretStore(),
+        resolver,
+        MAPS,
+        app_version="1.0",
+        upstream_db=moved,
+        delete_leftovers=True,
+    )
+    assert res.item_ids == [ITEM_ID] and res.leftovers == []
+    assert not ini.exists() and not (tmp_path / "plaid-sync.ini.1700000000.bkp").exists()
+    assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] > 0
+
+
+def test_secure_delete_failure_is_reported(tmp_path: Path, monkeypatch: Any) -> None:
+    from tallyport.storage import importer
+
+    def fail(path: Path) -> None:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(importer, "secure_delete", fail)
+    ini = upstream(tmp_path)
+    conn = open_plain_for_tests()
+    migrations.apply_pending(conn, "test")
+    res = importer.run_import_command(
+        ini, conn, MemorySecretStore(), resolver, MAPS, app_version="1.0", delete_leftovers=True
+    )
+    assert "not_deleted:plaid-sync.ini" in res.warnings and len(res.leftovers) == 3
