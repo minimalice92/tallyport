@@ -565,7 +565,7 @@ Three layers in one SQLCipher database: Plaid's raw JSON (never lost), normalize
 | Table | Key columns | Notes |
 | --- | --- | --- |
 | items | item\_id PK, institution, provider, plaid\_env, replaced\_by\_item\_id, archived\_at, status, error\_code, consent\_expires, cursor, transactions\_update\_status, product\_status (per product: active, not ready, not applicable) | One row per bank login |
-| accounts | account\_id PK, account\_key (stable; what views use, F38), item\_id FK, name, nickname, account\_group, mask, type, subtype, included, closed\_at | Nickname, group and included are user-editable; an account Plaid stops returning gets closed\_at instead of being dropped |
+| accounts | account\_id PK, account\_key (stable; what views use, F38), item\_id FK, name, nickname, account\_group, mask, type, subtype, included, closed\_at | Nickname, group and included are user-editable and live in `account_keys` (user data, keyed by account\_key, so they survive Replace); an account Plaid stops returning gets closed\_at instead of being dropped |
 | transactions | transaction\_id PK, account\_id FK, date, datetime, authorized\_date, authorized\_datetime, amount\_minor, iso\_currency\_code, unofficial\_currency\_code, merchant, merchant\_entity\_id, name, pending, pending\_transaction\_id, category\_primary, category\_detailed, category\_confidence, category\_taxonomy\_version, counterparty\_name, counterparty\_entity\_id, channel, removed\_at, plaid\_json | Indexed on date, account, category |
 | balances | account\_id FK, as\_of\_date, fetched\_at, current, available, credit\_limit, iso\_currency\_code | One row per account per day |
 | liabilities\_credit | account\_id FK, as\_of\_date, statement\_balance, minimum\_payment, due\_date, last\_payment\_amount, apr | Cards only |
@@ -596,6 +596,7 @@ The recurring rules, rule exceptions and bill matches from the forecast design b
 **Views (the public interface)**
 
 - `v_transactions`: posted transactions with account nickname, group and the user's category overrides applied and amounts in human sign (money out negative)
+- `v_pending`: pending transactions, provisional and never counted in spending (added in the contracts step)
 - `v_spending`: outflows only, excluding card payments and transfers within the same group; a transfer across groups (Personal to Family) counts as money out for one group and money in for the other
 - `v_monthly_by_category`: month, category, total, count
 - `v_balances_latest`: latest balance per account
@@ -896,6 +897,7 @@ All handling keys on `error_code`, never the HTTP status, and every response goe
 
 - Use the `sqlcipher3-wheels` package: it publishes Windows wheels, while the official `sqlcipher3-binary` publishes Linux wheels only. It is a single-maintainer fork, which is why storage sits behind an interface.
 - M0 spike: `PRAGMA cipher_version` is `4.12.0 community`, with OpenSSL 3.6.0 and SQLite 3.51.1. Raw-key open, WAL, STRICT, wrong-key rejection, `rekey` and `ATTACH ... KEY` plus `sqlcipher_export()` all work, both from source and packed one-file. On a wrong key, SQLCipher writes its own error log (UTF-16) to the native stderr. Run `PRAGMA cipher_log_level = NONE` on every connection, or point `PRAGMA cipher_log` at the app's log file.
+- Money conversion: Plaid sometimes sends more decimals than the currency's minor unit (Sandbox balances such as 23631.9805, sub-cent transaction amounts, investment values and recurring averages). Plaid amounts go through `money.plaid_to_minor`, which rounds the exact decimal half-to-even to the minor unit; the unrounded value stays in `plaid_json`. Rates (APR, loan interest) are stored as exact decimal text in percent, never as integers, because mortgage rates come in eighths of a percent (R1).
 - The database key is random, so open with a raw key (`PRAGMA key = "x'<64 hex>'"`) as the first statement; this skips SQLCipher's slow passphrase derivation. Rotation uses `PRAGMA rekey`; backups use `ATTACH ... KEY` plus `sqlcipher_export()` with the backup passphrase.
 - Turn on WAL and a 5-second busy timeout so the tray's user-data writes and the worker's sync never fail on a lock.
 - Secrets: call the Windows credential API directly through `pywin32` (`win32cred.CredWrite`/`CredRead`/`CredDelete`, `CRED_TYPE_GENERIC`, `CRED_PERSIST_LOCAL_MACHINE`) rather than `keyring`, so target names are exact and identical for the app and the installer: `<app-id>/client-id`, `<app-id>/secret/<environment>`, `<app-id>/item/<item_id>`, `<app-id>/db-key`, `<app-id>/backup-passphrase`. Here \<app-id> is the branding module's stable app ID; a Hosted provider later adds its own \<app-id>/hosted/ namespace. A credential holds at most 2560 bytes, ample for every value here.
