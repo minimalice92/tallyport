@@ -46,7 +46,7 @@ def test_only_the_scrubbed_handler_is_installed(started: LoggingSetup) -> None:
 
 
 def test_messages_arguments_and_tracebacks_are_scrubbed(started: LoggingSetup) -> None:
-    log = logging.getLogger("tallyport.test")
+    log = logging.getLogger("lane_b.test")
     log.info("exchanged %s", TOKEN)
     log.info({"secret": "test-secret-not-real"})
     try:
