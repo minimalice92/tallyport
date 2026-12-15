@@ -420,7 +420,7 @@ Describes every table, view and column (F20); written by the migration that crea
 | `sign_convention` | TEXT | Sign convention for amounts. |  |  |  |
 | `example` | TEXT | An example value. |  |  |  |
 | `known_values` | TEXT | Known values, comma separated. |  |  |  |
-| `owner` | TEXT | Who writes it: sync, user, operational, reference, view. |  |  |  |
+| `owner` | TEXT | Who writes it: sync, user, shared (worker and tray), operational, reference, view. |  |  |  |
 | `since_version` | INTEGER | Migration that introduced it. |  |  |  |
 | `deprecated` | INTEGER | 1 if deprecated (views: kept one minor release). |  |  |  |
 

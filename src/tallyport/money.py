@@ -15,7 +15,7 @@ CONTRACT: frozen at the contracts step.
 
 from __future__ import annotations
 
-from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, Decimal, DecimalException, InvalidOperation
 from typing import Final
 
 # ISO 4217 minor units for currencies Plaid serves (US and CA institutions) and
@@ -111,7 +111,10 @@ def plaid_to_minor(value: Decimal | int | str, exponent: int) -> int:
         raise MoneyError(f"not a decimal amount: {value!r}") from ex
     if not d.is_finite():
         raise MoneyError(f"not a finite amount: {value!r}")
-    return int(d.scaleb(exponent).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
+    try:
+        return int(d.scaleb(exponent).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
+    except DecimalException as ex:
+        raise MoneyError(f"amount out of range: {value!r}") from ex
 
 
 def plaid_to_minor_opt(value: Decimal | int | str | None, exponent: int) -> int | None:

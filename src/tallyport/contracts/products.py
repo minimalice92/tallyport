@@ -41,7 +41,9 @@ class FieldMap:
     column: str
     path: str  # JSONPath subset: $.a.b, $.a[0].b
     type: str  # SQLite STRICT type: TEXT, INTEGER, REAL is never used for money
-    converter: str = "identity"  # name in tallyport.storage.fieldmaps.CONVERTERS (lane A)
+    # Name in tallyport.storage.fieldmaps.CONVERTERS (lane A). "decimal_to_minor" must
+    # use money.plaid_to_minor (rounds half-to-even), never the strict to_minor.
+    converter: str = "identity"
     required: bool = False
 
 
@@ -133,6 +135,8 @@ ERROR_TABLE: Mapping[str, ErrorAction] = {
     "PRODUCT_NOT_ENABLED": ErrorAction.NOT_ENABLED,
     "INSUFFICIENT_CREDENTIALS": ErrorAction.LINK_ABANDONED,
     "USER_INPUT_TIMEOUT": ErrorAction.LINK_ABANDONED,
+    "LINK_ABANDONED": ErrorAction.LINK_ABANDONED,  # poll_link: user closed Link
+    "LINK_EXPIRED": ErrorAction.LINK_ABANDONED,  # poll_link: token expired unused
     "RATE_LIMIT_EXCEEDED": ErrorAction.TRANSIENT,
     "INTERNAL_SERVER_ERROR": ErrorAction.TRANSIENT,
     "PLANNED_MAINTENANCE": ErrorAction.TRANSIENT,
