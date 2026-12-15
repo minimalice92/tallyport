@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the worker needs from other lanes, in one seam.
+
+The worker's commands (lane D) drive pieces that lanes A, B and C build: the
+database and its single writer, the sync engine, the Link session, the reader of
+v_status, the settings store. `WorkerServices` names exactly those needs; the
+coordinator wires the real ones at the integration gate (`tallyport.worker.wiring`),
+and tests use simple fakes. Nothing here is a frozen contract: it is the worker's own
+view of the frozen ones.
+
+Run ownership: the worker begins and finishes every sync run itself (so skipped and
+paused runs are logged, and progress.json and cancel.request carry the run id from
+the first frame). The engine is built for that run id and only commits banks.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Protocol
+
+from tallyport.branding import Identity
+from tallyport.contracts.services import LinkSession, SyncEngine, UpdateChecker
+from tallyport.contracts.settings import SettingsStore
+from tallyport.contracts.worker import AccountMatch, BankStatus
+
+
+class WorkerServices(Protocol):
+    """Opened once per worker process; every method may raise the errors that
+    `tallyport.worker.main` maps to exit codes (secrets unavailable, schema too new)."""
+
+    identity: Identity
+    settings: SettingsStore
+
+    def open(self) -> None:
+        """Load the key, open the database, run pending migrations (backup first)."""
+        ...
+
+    def close(self) -> None: ...
+
+    # --- sync runs (single writer) ------------------------------------------------------
+    def begin_run(self, trigger: str, *, refresh: bool) -> int:
+        """Insert a sync_runs row (result running); return its run_id."""
+        ...
+
+    def finish_run(self, run_id: int, result: str, error_summary: str | None) -> None: ...
+
+    def sync_engine(self, run_id: int) -> SyncEngine:
+        """The engine for this run. It commits banks but never begins or finishes the
+        run itself (the worker does)."""
+        ...
+
+    def bank_names(self) -> Mapping[str, str]:
+        """item_id -> the connection's nickname, else the bank's name (progress lines)."""
+        ...
+
+    def step_phases(self) -> Mapping[str, str]:
+        """Step key -> phase, from the product registry (fresh or detail)."""
+        ...
+
+    def step_timings(self) -> Sequence[tuple[str, str, int, int]]:
+        """sync_step_timings rows: (item_id, step, ewma_ms, samples)."""
+        ...
+
+    def save_step_timings(self, rows: Sequence[tuple[str, str, int, int]]) -> None: ...
+
+    # --- status ---------------------------------------------------------------------------
+    def bank_statuses(self) -> list[BankStatus]:
+        """Per-bank health from v_status (no Plaid calls)."""
+        ...
+
+    # --- connections (all Plaid calls go through the provider, rule 5) --------------------
+    def link_session(self) -> LinkSession: ...
+
+    def connections_remaining(self) -> int | None:
+        """Connection slots left under the provider's limits; None = no fixed limit."""
+        ...
+
+    def suggest_matches(self, old_item_id: str, new_item_id: str) -> list[AccountMatch]: ...
+
+    def apply_replacement(
+        self, old_item_id: str, new_item_id: str, matches: Sequence[AccountMatch]
+    ) -> None:
+        """Re-point account keys, archive the old connection, carry overrides across and
+        record resync markers, in one transaction (F38)."""
+        ...
+
+    def remove_connection(self, item_id: str, *, keep_data: bool) -> None:
+        """/item/remove through the provider, then archive (or purge) locally."""
+        ...
+
+    # --- updates -------------------------------------------------------------------------
+    def update_checker(self) -> UpdateChecker: ...
+
+
+class ServicesNotWired(RuntimeError):
+    """The real services are wired at the integration gate; until then the packed
+    worker has nothing to run against. Exits INTERNAL with this logged."""
