@@ -146,3 +146,27 @@ def test_status_markers_and_rates(db: Any) -> None:
     assert one(db, "SELECT reason FROM v_resync_markers") == "replace"
     assert one(db, "SELECT interest_rate_percent FROM v_loans") == "6.125"
     assert one(db, "SELECT purchase_apr_percent FROM v_card_due") == "24.99"
+
+
+def test_lock_is_not_reported_as_wrong_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tallyport.storage import cipher
+
+    path = tmp_path / "busy.db"
+    open_encrypted(path, fixture_db.FIXTURE_KEY).close()
+    real = cipher.sqlcipher3.connect
+
+    class Locked:
+        def __init__(self, conn: Any) -> None:
+            self.conn = conn
+
+        def execute(self, sql: str, *a: Any) -> Any:
+            if sql.startswith("SELECT count(*) FROM sqlite_master"):
+                raise cipher.sqlcipher3.OperationalError("database is locked")
+            return self.conn.execute(sql, *a)
+
+        def close(self) -> None:
+            self.conn.close()
+
+    monkeypatch.setattr(cipher.sqlcipher3, "connect", lambda *a, **k: Locked(real(*a, **k)))
+    with pytest.raises(cipher.DatabaseBusy):
+        open_encrypted(path, fixture_db.FIXTURE_KEY)
