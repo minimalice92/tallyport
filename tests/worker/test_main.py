@@ -1,0 +1,580 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The worker's commands, exit codes, status files and sync run handling.
+
+Built on fakes only: FakeMutex for both locks, a scripted engine, an in-memory
+services object, and a temp folder as %LOCALAPPDATA%. Nothing calls Plaid.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import random
+import sys
+import types
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tallyport import branding
+from tallyport.contracts.platform import SecretUnavailable
+from tallyport.contracts.provider import ProviderError
+from tallyport.contracts.services import (
+    BankResult,
+    CancelToken,
+    LinkMode,
+    LinkOutcome,
+    ProgressSink,
+    ReleaseInfo,
+    SyncResult,
+)
+from tallyport.contracts.settings import BY_KEY, Group
+from tallyport.contracts.worker import (
+    AccountMatch,
+    BankStatus,
+    ExitCode,
+    WorkerStatus,
+    parse_progress,
+)
+from tallyport.storage.keys import KeyMissing
+from tallyport.storage.migrator import SchemaTooNew
+from tallyport.testing.fakes import FakeMutex
+from tallyport.worker import main as wm
+from tallyport.worker import schedule as sch
+from tallyport.worker.cancel import request_cancel
+from tallyport.worker.services import ServicesNotWired
+
+IDENT = branding.Identity(app_id="acme", display_name="Acme")
+
+
+class Settings:
+    def __init__(self) -> None:
+        self.values: dict[str, Any] = {}
+
+    def get(self, key: str) -> Any:
+        return self.values.get(key, BY_KEY[key].default)
+
+    def set(self, key: str, value: Any) -> None:
+        self.values[key] = value
+
+    def restore_defaults(self, group: Group | None = None) -> None:
+        self.values.clear()
+
+    def export(self) -> dict[str, Any]:
+        return dict(self.values)
+
+    def import_(self, values: Mapping[str, Any]) -> list[str]:
+        return []
+
+
+class Engine:
+    def __init__(self, svc: Services, run_id: int) -> None:
+        self.svc, self.run_id = svc, run_id
+
+    def run(
+        self,
+        trigger: str,
+        *,
+        refresh: bool,
+        cancel: CancelToken,
+        progress: ProgressSink,
+        max_parallel: int = 4,
+    ) -> SyncResult:
+        self.svc.engine_calls.append((trigger, refresh))
+        if self.svc.engine_error is not None:
+            raise self.svc.engine_error
+        progress.plan([("item-a", "transactions", 1000), ("item-b", "transactions", 1000)])
+        for item in ("item-a", "item-b"):
+            progress.step_started(item, "transactions")
+            progress.step_progress(item, "transactions", 1, False)
+            if self.svc.cancel_mid_run and cancel.cancelled():
+                return SyncResult(self.run_id, "cancelled", [BankResult(item, "cancelled")])
+            progress.step_finished(item, "transactions", 800)
+        progress.committed()
+        return SyncResult(self.run_id, self.svc.result, list(self.svc.banks))
+
+
+class Link:
+    def __init__(self, svc: Services) -> None:
+        self.svc = svc
+
+    def run(
+        self, mode: LinkMode, item_id: str | None, open_browser: Callable[[str], None]
+    ) -> LinkOutcome:
+        self.svc.link_calls.append((mode, item_id))
+        open_browser("http://127.0.0.1:1/x/link.html")
+        out = self.svc.link_outcome
+        if isinstance(out, ProviderError):
+            raise out
+        return out
+
+
+class Checker:
+    def __init__(self, svc: Services) -> None:
+        self.svc = svc
+
+    def check(self) -> ReleaseInfo | None:
+        self.svc.update_checks += 1
+        if isinstance(self.svc.release, Exception):
+            raise self.svc.release
+        return self.svc.release
+
+
+class Services:
+    def __init__(self) -> None:
+        self.identity = IDENT
+        self.settings = Settings()
+        self.runs: dict[int, list[Any]] = {}
+        self.engine_calls: list[tuple[str, bool]] = []
+        self.engine_error: BaseException | None = None
+        self.result = "ok"
+        self.banks = [BankResult("item-a", "ok", added=3), BankResult("item-b", "ok")]
+        self.cancel_mid_run = False
+        self.saved_timings: list[tuple[str, str, int, int]] = []
+        self.link_calls: list[tuple[LinkMode, str | None]] = []
+        self.link_outcome: LinkOutcome | ProviderError = LinkOutcome(LinkMode.NEW, "item-new")
+        self.remaining: int | None = 5
+        self.applied: list[Any] = []
+        self.removed: list[tuple[str, bool]] = []
+        self.release: ReleaseInfo | Exception | None = None
+        self.update_checks = 0
+        self.opened = self.closed = False
+        self.open_error: BaseException | None = None
+        self.timings_error = False
+
+    def open(self) -> None:
+        if self.open_error is not None:
+            raise self.open_error
+        self.opened = True
+
+    def close(self) -> None:
+        self.closed = True
+
+    def begin_run(self, trigger: str, *, refresh: bool) -> int:
+        run_id = len(self.runs) + 1
+        self.runs[run_id] = [trigger, refresh, "running", None]
+        return run_id
+
+    def finish_run(self, run_id: int, result: str, error_summary: str | None) -> None:
+        self.runs[run_id][2:] = [result, error_summary]
+
+    def sync_engine(self, run_id: int) -> Engine:
+        return Engine(self, run_id)
+
+    def bank_names(self) -> Mapping[str, str]:
+        return {"item-a": "Example Bank"}
+
+    def step_phases(self) -> Mapping[str, str]:
+        return {"transactions": "fresh"}
+
+    def step_timings(self) -> Sequence[tuple[str, str, int, int]]:
+        return [("item-a", "transactions", 900, 2)]
+
+    def save_step_timings(self, rows: Sequence[tuple[str, str, int, int]]) -> None:
+        if self.timings_error:
+            raise OSError("disk full")
+        self.saved_timings.extend(rows)
+
+    def bank_statuses(self) -> list[BankStatus]:
+        return [BankStatus("item-a", "Example Bank", "ok")]
+
+    def link_session(self) -> Link:
+        return Link(self)
+
+    def connections_remaining(self) -> int | None:
+        return self.remaining
+
+    def suggest_matches(self, old: str, new: str) -> list[AccountMatch]:
+        return [AccountMatch("key-1", "acc-9", "Checking", "1234", 90)]
+
+    def apply_replacement(self, old: str, new: str, matches: Sequence[AccountMatch]) -> None:
+        self.applied.append((old, new, list(matches)))
+
+    def remove_connection(self, item_id: str, *, keep_data: bool) -> None:
+        self.removed.append((item_id, keep_data))
+
+    def update_checker(self) -> Checker:
+        return Checker(self)
+
+
+@pytest.fixture(autouse=True)
+def _clean_mutexes() -> Iterator[None]:
+    FakeMutex.held.clear()
+    yield
+    FakeMutex.held.clear()
+
+
+class Harness:
+    def __init__(self, tmp_path: Path) -> None:
+        self.tmp = tmp_path
+        self.svc = Services()
+        self.sleeps: list[float] = []
+        self.browsed: list[str] = []
+        self.now = dt.datetime(2026, 12, 15, 6, 2).astimezone()
+        self.env = wm.Env(
+            identity=IDENT,
+            local_appdata=str(tmp_path),
+            mutex=FakeMutex,
+            db_lock=lambda p: FakeMutex(str(p)),
+            sleep=self.sleeps.append,
+            now=lambda: self.now,
+            rng=random.Random(1),
+            open_browser=self.browsed.append,
+            progress_ticker=False,
+        )
+        self.status_path = tmp_path / "status.json"
+
+    def run(self, *argv: str, status: bool = True) -> int:
+        args = list(argv) + (["--status-file", str(self.status_path)] if status else [])
+        return wm.run(args, env=self.env, services_factory=lambda env: self.svc)
+
+    def status(self) -> dict[str, Any]:
+        d: dict[str, Any] = json.loads(self.status_path.read_text(encoding="utf-8"))
+        assert set(d) == set(WorkerStatus("x", 0).__dataclass_fields__)
+        return d
+
+    def progress(self) -> Any:
+        return parse_progress(IDENT.progress_path(str(self.tmp)).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def h(tmp_path: Path) -> Harness:
+    return Harness(tmp_path)
+
+
+def test_sync_now_runs_and_shows_100_only_at_the_end(h: Harness) -> None:
+    assert h.run("sync", "--trigger", "manual", "--refresh") == ExitCode.OK
+    assert h.svc.engine_calls == [("manual", True)]
+    assert h.svc.runs == {1: ["manual", True, "ok", None]}
+    assert h.sleeps == []  # Sync now never waits
+    st = h.status()
+    assert st["command"] == "sync" and st["exit_code"] == 0 and st["run_id"] == 1
+    assert [b["item_id"] for b in st["banks"]] == ["item-a", "item-b"]
+    assert st["banks"][0]["institution_name"] == "Example Bank"
+    p = h.progress()
+    assert p.run_id == 1 and p.percent == 100.0 and p.state == "done"
+    assert {b.state for b in p.banks} == {"done"}
+    assert ("item-a", "transactions", 870, 3) in h.svc.saved_timings  # EWMA of 900 and 800
+    assert h.svc.update_checks == 1  # daily check after the run
+    assert h.svc.opened and h.svc.closed
+    assert FakeMutex.held == set()  # both locks released
+
+
+def test_scheduled_sync_waits_jitter_and_is_classified(h: Harness) -> None:
+    assert h.run("sync", "--trigger", "schedule") == ExitCode.OK
+    assert len(h.sleeps) == 1 and 0 <= h.sleeps[0] <= sch.JITTER_MAX_S
+    assert h.svc.engine_calls == [("schedule", False)]
+    h.now = h.now.replace(hour=9)
+    assert h.run("sync", "--trigger", "schedule", "--no-jitter", "--refresh") == ExitCode.OK
+    assert len(h.sleeps) == 1
+    assert h.svc.engine_calls[-1] == ("catch-up", False)  # refresh is never scheduled
+
+
+def test_pause_skips_automatic_runs_but_not_sync_now(h: Harness) -> None:
+    h.svc.settings.set("schedule.paused_until", sch.PAUSED_FOREVER)
+    assert h.run("sync", "--trigger", "logon") == ExitCode.SKIPPED_PAUSED
+    assert h.status()["message_key"] == wm.MessageKey.SKIPPED_PAUSED
+    assert h.svc.runs[1][2:] == ["skipped", "paused"]
+    assert h.svc.engine_calls == [] and h.sleeps == []
+    assert h.run("sync", "--trigger", "manual") == ExitCode.OK
+
+
+def test_pause_set_during_jitter_is_honoured(h: Harness) -> None:
+    def pause_while_waiting(seconds: float) -> None:
+        h.svc.settings.set("schedule.paused_until", sch.PAUSED_FOREVER)
+
+    h.env.sleep = pause_while_waiting
+    assert h.run("sync", "--trigger", "wake") == ExitCode.SKIPPED_PAUSED
+    assert h.svc.engine_calls == []
+
+
+def test_second_sync_is_skipped_while_one_runs(h: Harness) -> None:
+    other = FakeMutex(IDENT.mutex_sync)
+    assert other.acquire()
+    assert h.run("sync", "--no-jitter") == ExitCode.SKIPPED_RUNNING
+    assert h.svc.runs[1][2:] == ["skipped", "running"]
+    assert h.status()["message_key"] == wm.MessageKey.SKIPPED_RUNNING
+    other.release()
+
+
+def test_database_lock_alone_also_blocks_and_mutex_is_released(h: Harness) -> None:
+    from tallyport.platform.windows import sync_lock_path
+
+    other = FakeMutex(str(sync_lock_path(IDENT, str(h.tmp))))
+    assert other.acquire()
+    assert h.run("sync") == ExitCode.SKIPPED_RUNNING
+    assert IDENT.mutex_sync not in FakeMutex.held
+    other.release()
+
+
+@pytest.mark.parametrize(
+    ("result", "code", "state"),
+    [
+        ("partial", ExitCode.PARTIAL, "done"),
+        ("needs_user", ExitCode.NEEDS_USER, "done"),
+        ("failed", ExitCode.FAILED, "failed"),
+        ("weird", ExitCode.FAILED, "failed"),
+    ],
+)
+def test_run_results_map_to_exit_codes(h: Harness, result: str, code: ExitCode, state: str) -> None:
+    h.svc.result = result
+    h.svc.banks = [
+        BankResult("item-a", "ok"),
+        BankResult("item-b", "needs_user", error_code="ITEM_LOGIN_REQUIRED", request_id="req-1"),
+        BankResult("item-c", "bogus"),
+    ]
+    assert h.run("sync") == code
+    assert h.svc.runs[1][3] == "ITEM_LOGIN_REQUIRED"
+    p = h.progress()
+    assert p.state == state
+    assert {b.connection_id: b.state for b in p.banks}["item-b"] == "failed"
+    st = h.status()
+    assert st["banks"][1]["request_id"] == "req-1"
+
+
+def test_cancel_request_for_this_run(h: Harness) -> None:
+    h.svc.cancel_mid_run = True
+    request_cancel(IDENT.cancel_path(str(h.tmp)), 1)
+    assert h.run("sync") == ExitCode.CANCELLED
+    p = h.progress()
+    assert p.state == "cancelled" and p.percent < 100
+    assert not IDENT.cancel_path(str(h.tmp)).exists()
+
+
+def test_stale_cancel_from_another_run_is_ignored(h: Harness) -> None:
+    h.svc.cancel_mid_run = True
+    request_cancel(IDENT.cancel_path(str(h.tmp)), 99)
+    assert h.run("sync") == ExitCode.OK
+
+
+def test_engine_crash_finishes_run_failed_and_releases_locks(h: Harness) -> None:
+    h.svc.engine_error = RuntimeError("boom")
+    assert h.run("sync") == ExitCode.INTERNAL
+    assert h.svc.runs[1][2:] == ["failed", "internal error"]
+    assert h.progress().state == "failed"
+    assert h.status()["message_key"] == wm.MessageKey.INTERNAL
+    assert FakeMutex.held == set()
+
+
+def test_timings_and_update_check_failures_never_fail_a_run(h: Harness) -> None:
+    h.svc.timings_error = True
+    h.svc.release = RuntimeError("offline")
+    assert h.run("sync") == ExitCode.OK
+
+
+def test_link_new_bank(h: Harness) -> None:
+    assert h.run("link") == ExitCode.OK
+    assert h.svc.link_calls == [(LinkMode.NEW, None)]
+    assert h.browsed and h.status()["item_id"] == "item-new"
+    assert FakeMutex.held == set()
+
+
+def test_link_refused_when_no_slots_left(h: Harness) -> None:
+    h.svc.remaining = 0
+    assert h.run("link") == ExitCode.BUDGET_EXHAUSTED
+    assert h.svc.link_calls == []
+    assert h.run("replace", "--old-item", "item-a") == ExitCode.BUDGET_EXHAUSTED
+    h.svc.remaining = None  # provider with no fixed limit
+    assert h.run("link") == ExitCode.OK
+
+
+def test_link_abandoned_and_failed(h: Harness) -> None:
+    h.svc.link_outcome = LinkOutcome(LinkMode.NEW, None, exit_status="requires_credentials")
+    assert h.run("link") == ExitCode.LINK_ABANDONED
+    assert h.status()["message_key"] == wm.MessageKey.LINK_ABANDONED
+    assert h.status()["banks"] == []
+    h.svc.link_outcome = ProviderError("/link/token/get", "LINK_EXPIRED", request_id="r9")
+    assert h.run("link") == ExitCode.LINK_ABANDONED
+    assert h.status()["banks"][0]["request_id"] == "r9"
+    h.svc.link_outcome = LinkOutcome(LinkMode.NEW, None, error_code="INTERNAL_SERVER_ERROR")
+    assert h.run("link") == ExitCode.LINK_ABANDONED
+    assert h.status()["message_key"] == wm.MessageKey.LINK_FAILED
+    h.svc.link_outcome = ProviderError("/link/token/create", "INVALID_API_KEYS")
+    assert h.run("link") == ExitCode.INTERNAL
+    assert len(h.svc.link_calls) == 4  # never retried
+
+
+def test_relogin_and_update_accounts(h: Harness) -> None:
+    h.svc.link_outcome = LinkOutcome(LinkMode.RELOGIN, "item-a")
+    assert h.run("relogin", "--item", "item-a") == ExitCode.OK
+    assert h.run("update-accounts", "--item", "item-a") == ExitCode.OK
+    assert h.svc.link_calls == [
+        (LinkMode.RELOGIN, "item-a"),
+        (LinkMode.UPDATE_ACCOUNTS, "item-a"),
+    ]
+    h.svc.remaining = 0  # update mode creates no Item: never blocked by the budget
+    assert h.run("relogin", "--item", "item-a") == ExitCode.OK
+
+
+def test_connection_commands_wait_for_a_running_sync(h: Harness) -> None:
+    other = FakeMutex(IDENT.mutex_sync)
+    other.acquire()
+    assert h.run("relogin", "--item", "item-a") == ExitCode.SKIPPED_RUNNING
+    assert h.status()["message_key"] == wm.MessageKey.BUSY
+    assert h.svc.link_calls == []
+    other.release()
+
+
+def test_replace_then_apply(h: Harness) -> None:
+    h.svc.link_outcome = LinkOutcome(LinkMode.REPLACE, "item-new")
+    assert h.run("replace", "--old-item", "item-a") == ExitCode.OK
+    st = h.status()
+    assert st["item_id"] == "item-new"
+    assert st["account_matches"][0]["old_account_key"] == "key-1"
+
+    matches = h.tmp / "matches.json"
+    matches.write_text(json.dumps({"matches": st["account_matches"]}), encoding="utf-8")
+    args = ["replace-apply", "--old-item", "item-a", "--new-item", "item-new"]
+    assert h.run(*args, "--matches-file", str(matches)) == ExitCode.OK
+    assert h.svc.applied[0][2][0] == AccountMatch("key-1", "acc-9", "Checking", "1234", 90)
+
+    h.svc.link_outcome = LinkOutcome(LinkMode.REPLACE, None)
+    assert h.run("replace", "--old-item", "item-a") == ExitCode.LINK_ABANDONED
+    assert h.status()["account_matches"] == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        json.dumps([{"old_account_key": "k"}]),
+        json.dumps(
+            [
+                {"old_account_key": "a", "new_account_id": "x"},
+                {"old_account_key": "b", "new_account_id": "x"},
+            ]
+        ),
+        json.dumps(
+            [
+                {"old_account_key": "a", "new_account_id": None},
+                {"old_account_key": "a", "new_account_id": "y"},
+            ]
+        ),
+    ],
+)
+def test_bad_matches_files_are_usage_errors(h: Harness, content: str) -> None:
+    matches = h.tmp / "m.json"
+    matches.write_text(content, encoding="utf-8")
+    args = ["replace-apply", "--old-item", "a", "--new-item", "b", "--matches-file", str(matches)]
+    assert h.run(*args) == ExitCode.USAGE
+    assert h.svc.applied == []
+
+
+def test_remove_status_and_check_update(h: Harness) -> None:
+    assert h.run("remove", "--item", "item-a", "--keep-data") == ExitCode.OK
+    assert h.svc.removed == [("item-a", True)]
+    assert h.run("status") == ExitCode.OK
+    assert h.status()["banks"][0]["health"] == "ok"
+    assert h.run("check-update") == ExitCode.OK
+    assert h.status()["update_available"] is None
+    h.svc.release = ReleaseInfo(
+        "1.2.0", "https://github.com/o/r", dt.datetime(2026, 1, 1), None, ""
+    )
+    assert h.run("check-update") == ExitCode.OK
+    st = h.status()
+    assert st["update_available"] == "1.2.0" and st["message_key"] == wm.MessageKey.UPDATE_AVAILABLE
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [[], ["frobnicate"], ["relogin"], ["sync", "--trigger", "nope"], ["sync", "-h"]],
+)
+def test_bad_arguments_exit_usage_without_printing(
+    h: Harness, argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert h.run(*argv, status=False) == ExitCode.USAGE
+    out = capsys.readouterr()
+    assert out.out == "" and out.err == ""
+
+
+def test_usage_error_still_writes_status_when_known(h: Harness) -> None:
+    missing = h.tmp / "missing.json"
+    args = ["replace-apply", "--old-item", "a", "--new-item", "b", "--matches-file", str(missing)]
+    assert h.run(*args) == ExitCode.USAGE
+    assert h.status()["message_key"] == wm.MessageKey.USAGE
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (SecretUnavailable("x"), ExitCode.SECRETS_UNAVAILABLE),
+        (KeyMissing("x"), ExitCode.SECRETS_UNAVAILABLE),
+        (SchemaTooNew("x"), ExitCode.SCHEMA_TOO_NEW),
+        (ServicesNotWired("x"), ExitCode.INTERNAL),
+        (RuntimeError("x"), ExitCode.INTERNAL),
+    ],
+)
+def test_startup_errors_map_to_exit_codes(h: Harness, error: Exception, code: ExitCode) -> None:
+    h.svc.open_error = error
+    assert h.run("status") == code
+    assert h.status()["exit_code"] == code
+    assert h.svc.closed
+
+
+def test_close_failure_is_logged_not_raised(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    def bad_close() -> None:
+        raise OSError("x")
+
+    monkeypatch.setattr(h.svc, "close", bad_close)
+    assert h.run("status") == ExitCode.OK
+
+
+def test_default_services_are_not_wired_yet(tmp_path: Path) -> None:
+    env = wm.Env(identity=IDENT, local_appdata=str(tmp_path))
+    status = tmp_path / "s.json"
+    assert wm.run(["status", "--status-file", str(status)], env=env) == ExitCode.INTERNAL
+    assert json.loads(status.read_text(encoding="utf-8"))["command"] == "status"
+
+
+def test_message_keys_are_glossary_style() -> None:
+    keys = wm.MessageKey.all()
+    assert len(keys) >= 10 and all(k.startswith("worker.") for k in keys)
+
+
+def test_setup_logging_fallback_replaces_missing_streams(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_module(name: str) -> Any:
+        raise ImportError(name)
+
+    monkeypatch.setattr(wm.importlib, "import_module", no_module)
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    wm.setup_logging()
+    assert sys.stdout is not None and sys.stderr is not None
+    print("a stray print must not crash a windowed build")
+    sys.stdout.close()
+    sys.stderr.close()
+
+
+def test_setup_logging_uses_the_secrets_lane_when_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[str] = []
+    fake = types.SimpleNamespace(setup_logging=called.append)
+    monkeypatch.setattr(wm.importlib, "import_module", lambda name: fake)
+    wm.setup_logging()
+    assert called == ["worker"]
+
+
+def test_main_sets_up_logging_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    order: list[str] = []
+    monkeypatch.setattr(wm, "setup_logging", lambda: order.append("log"))
+    monkeypatch.setattr(wm, "_log_startup", lambda: order.append("startup"))
+    monkeypatch.setattr(wm, "run", lambda: order.append("run") or 0)
+    assert wm.main() == 0
+    assert order == ["log", "startup", "run"]
+
+
+def test_log_startup_measures(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        wm, "process_started_at", lambda: dt.datetime.now(dt.UTC) - dt.timedelta(seconds=1)
+    )
+    wm._log_startup()
+    monkeypatch.setattr(wm, "process_started_at", lambda: None)
+    wm._log_startup()
+
+
+def test_open_browser_uses_webbrowser(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(wm.webbrowser, "open", lambda url: opened.append(url) or True)
+    wm._open_browser("http://127.0.0.1:1/x")
+    assert opened == ["http://127.0.0.1:1/x"]
