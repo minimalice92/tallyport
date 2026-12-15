@@ -9,7 +9,7 @@ pieces fit and where each one lives.
 | Process | Build | Does |
 | --- | --- | --- |
 | Tray app | windowed | Shows status, the Properties-style window and the progress bar. Writes only user data (nicknames, groups, inclusion, category overrides) and settings. Asks the worker for everything else. |
-| Worker | windowed; Task Scheduler runs it | **The only door to Plaid** (rule 5). Commands `sync`, `link`, `relogin`, `update-accounts`, `replace`, `replace-apply`, `remove`, `status`, `check-update`, `rotate-key` (`contracts/worker.py`). Writes Plaid data, `progress.json` and the sync log. |
+| Worker | windowed; Task Scheduler runs it | **The only door to Plaid** (rule 5). Commands `sync`, `link`, `relogin`, `update-accounts`, `replace`, `replace-apply`, `remove`, `status`, `check-update`, `rotate-key`, `rebuild`, `import-upstream` (`contracts/worker.py`). Writes Plaid data, `progress.json` and the sync log. |
 | `tallyport-cli` | console | `query`, `describe` and the MCP server over stdio. Reads views only, through the reader. |
 
 The tray and the worker talk through files and exit codes, not sockets:
@@ -32,6 +32,8 @@ The schema is declared once in `storage/migrations/m0001_initial.py`; the DDL an
 
 ## Sync, threads and transactions
 
+- The worker begins and finishes each run and builds the engine with its run ID.
+- Database key: `tallyport.secrets.dbkey` (lane B, rotation-aware) is the one loader; `storage.db.open_database` delegates to it at integration.
 - Banks sync in parallel (up to 4 reader threads). Each one calls the provider and builds an `ItemUpdate`.
 - All writes go through the single writer thread (`SyncWriter`). One bank's update (data plus cursor) commits in one transaction or not at all (rule 21, N5).
 - Product modules (`contracts/products.py`) own fetch, normalize, field maps, error entries and progress weights. The core loop never special-cases a product (rule 23).
@@ -47,7 +49,7 @@ All Plaid access goes through `ConnectionProvider` (`contracts/provider.py`). Se
 
 ## Contracts and who owns what
 
-`tallyport.contracts.FROZEN_FILES` lists the frozen contracts (`CONTRACT_VERSION` 2; v2 added `rotate-key`). Only the coordinating session changes them, and every migration.
+`tallyport.contracts.FROZEN_FILES` lists the frozen contracts (`CONTRACT_VERSION` 3; v2 added `rotate-key`; v3 added `rebuild`, `import-upstream`, a retry countdown in progress and run ownership by the worker). Only the coordinating session changes them, and every migration.
 
 | Lane | Milestone | Owns |
 | --- | --- | --- |
