@@ -37,7 +37,7 @@ from tallyport.providers import direct
 from tallyport.providers.direct import DirectProvider, build_http_client, from_secret_store
 from tests.providers.mock_plaid import CLIENT_ID, RECORDED, SECRET, MockPlaid
 
-SRC = Path(__file__).resolve().parents[2] / "src" / "tallyport"
+SRC = Path(direct.__file__).resolve().parents[1]  # the package root
 
 
 @pytest.fixture
