@@ -78,8 +78,20 @@ class SyncWriter(Protocol):
         ...
 
     def record_failure(
-        self, run_id: int, item_id: str, error_code: str, request_id: str | None
-    ) -> None: ...
+        self,
+        run_id: int,
+        item_id: str,
+        error_code: str,
+        request_id: str | None,
+        *,
+        endpoint: str | None = None,
+        http_status: int | None = None,
+        duration_ms: int | None = None,
+    ) -> None:
+        """A bank that failed this run; error_code "CANCELLED" records a cancelled bank.
+        The keyword arguments come from the ProviderError when there is one (v3)."""
+        ...
+
     def finish_run(self, run_id: int, result: str, error_summary: str | None) -> None: ...
     def close(self) -> None: ...
 
