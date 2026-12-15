@@ -38,6 +38,15 @@ class Command(StrEnum):
     REMOVE = "remove"  # --item ID [--keep-data] --status-file F : /item/remove, archive
     STATUS = "status"  # --status-file F : health summary, no Plaid calls
     CHECK_UPDATE = "check-update"  # --status-file F : GitHub release feed, once a day
+    # --status-file F : rotate the database key (Options > Advanced). No Plaid calls;
+    # holds the sync mutex, exits SKIPPED_RUNNING if a sync holds it. Added in contract v2.
+    ROTATE_KEY = "rotate-key"
+    # --status-file F [--tables T,...] : re-derive normalized tables from plaid_json (N9),
+    # no Plaid calls; holds the sync mutex. Added in contract v3.
+    REBUILD = "rebuild"
+    # --ini PATH --db PATH --status-file F [--secure-delete] : one-time import from
+    # plaid-sync (F18); calls the provider's get_item per imported token. Added in v3.
+    IMPORT_UPSTREAM = "import-upstream"
 
 
 class Trigger(StrEnum):
@@ -151,6 +160,7 @@ class BankProgress:
     step: str | None  # glossary key
     percent: float
     state: str = "running"  # ProgressState value
+    retry_in_s: int | None = None  # state "waiting": seconds until the retry (v3)
 
 
 @dataclass
