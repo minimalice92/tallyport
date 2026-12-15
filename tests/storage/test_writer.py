@@ -457,3 +457,47 @@ def test_threaded_writer_reports_a_failed_start() -> None:
 
     with pytest.raises(OSError):
         ThreadedSyncWriter(boom)
+
+
+def test_record_failure_stores_the_failing_call(w: DbSyncWriter) -> None:
+    r1 = w.begin_run("schedule", "1.0")
+    first_commit(w, r1)
+    w.record_failure(
+        r1,
+        "item1",
+        "ITEM_LOGIN_REQUIRED",
+        "req-7",
+        endpoint="/transactions/sync",
+        http_status=400,
+        duration_ms=321,
+    )
+    assert one(
+        w, "SELECT endpoint, http_status, duration_ms FROM plaid_calls WHERE request_id = 'req-7'"
+    ) == ("/transactions/sync", 400, 321)
+    w.record_failure(r1, "item1", "TIMEOUT", None, endpoint="/item/get")
+    assert one(
+        w,
+        "SELECT request_id, error_code FROM plaid_calls WHERE endpoint = '/item/get'"
+        " AND error_code IS NOT NULL",
+    ) == (None, "TIMEOUT")
+
+
+def test_threaded_record_failure_passes_call_details() -> None:
+    seen: list[Any] = []
+
+    class Spy(DbSyncWriter):
+        def record_failure(self, *a: Any, **kw: Any) -> None:
+            seen.append((a, kw))
+
+    tw = ThreadedSyncWriter(lambda: Spy(make_db()))
+    tw.record_failure(1, "i", "X", "r", endpoint="/e", http_status=500, duration_ms=9)
+    tw.close()
+    assert seen == [((1, "i", "X", "r"), {"endpoint": "/e", "http_status": 500, "duration_ms": 9})]
+
+
+def test_closed_account_notice_never_says_none(w: DbSyncWriter) -> None:
+    run = w.begin_run("schedule", "1.0")
+    first_commit(w, run)
+    w.conn.execute("UPDATE account_keys SET nickname = ''")
+    w.commit_item(update(run, closed_account_ids=["a1"]))
+    assert one(w, "SELECT args_json FROM notices")[0] == '{"account": "Checking"}'
