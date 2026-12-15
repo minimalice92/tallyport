@@ -43,6 +43,7 @@ def make(
     slept: list[float] = []
     provider = RoutingProvider({f"access-sandbox-{k}": v for k, v in banks.items()})
     eng = Engine(
+        7,
         provider,
         writer,
         MemoryState(states if states is not None else [bank_state(k) for k in banks]),
@@ -76,14 +77,15 @@ def batch(update: ItemUpdate, product: str) -> Any:
 
 def test_one_bank_two_phases_one_writer_thread() -> None:
     bank = good_bank()
-    eng, writer, _ = make({"b1": bank}, app_version="1.2.3")
+    eng, writer, _ = make({"b1": bank})
     assert isinstance(eng, SyncEngine)
     result, progress = run(eng)
     assert result.result == RunResult.OK
     (b,) = result.banks
     assert (b.result, b.added, b.modified, b.removed) == (RunResult.OK, 16, 0, 0)
-    assert writer.runs == [("schedule", "1.2.3")]
-    assert writer.finished == [(1, RunResult.OK, None)]
+    assert result.run_id == 7
+    assert writer.runs == [] and writer.finished == []  # the worker owns the run
+    assert {c.run_id for c in writer.commits} == {7}
     assert writer.threads == {next(iter(writer.threads))}
     assert next(iter(writer.threads)).startswith("db-writer")
     fresh, detail = writer.commits
@@ -107,7 +109,7 @@ def test_one_bank_two_phases_one_writer_thread() -> None:
     # 1170 investment transactions in pages of 500
     assert len(bank.calls_to("/investments/transactions/get")) == 3
     kinds = [e[0] for e in progress.events]
-    assert kinds[0] == "plan" and kinds[-1] == "committed"
+    assert kinds[0] == "plan" and "committed" not in kinds  # the worker finishes the bar
     planned = [s for _, s, _ in progress.events[0][1][0]]
     assert planned == [
         "item",
@@ -280,7 +282,6 @@ def test_one_bank_failing_never_stops_the_others() -> None:
     assert writer.commits_for("bad") == []  # nothing of the failed phase committed
     assert len(writer.commits_for("good")) == 2
     assert ("bad", "TIMEOUT") in {(f[1], f[2]) for f in writer.failures}
-    assert writer.finished[0][2] == "TIMEOUT"
 
 
 def test_product_errors_mark_the_product_and_the_bank_carries_on() -> None:
@@ -334,7 +335,7 @@ def test_unknown_error_is_a_bug_logged_with_its_request_id(
     assert (result.banks[0].error_code, result.banks[0].request_id) == ("SOMETHING_NEW", "rid-9")
     assert "rid-9" in caplog.text and slept == []
     assert len(writer.commits) == 2  # phase 1 and the rest of phase 2 still commit
-    assert writer.failures == [(1, "b1", "SOMETHING_NEW", "rid-9")]
+    assert writer.failures == [(7, "b1", "SOMETHING_NEW", "rid-9")]
     assert "access-sandbox" not in caplog.text
 
 
@@ -399,8 +400,8 @@ def test_cancel_drops_the_bank_in_flight() -> None:
     assert result.result == RunResult.CANCELLED
     assert result.banks[0].result == RunResult.CANCELLED
     assert writer.commits == []  # cursor unchanged: nothing of the bank committed
-    assert writer.finished[0][1] == RunResult.CANCELLED
-    assert progress.events[-1][0] == "committed"
+    assert writer.failures == [(7, "b1", "CANCELLED", None)]
+    assert progress.events[0][0] == "plan"
 
 
 def test_cancel_while_waiting_to_retry() -> None:

@@ -52,7 +52,7 @@ from tallyport.contracts.storage import ItemUpdate, SyncWriter
 from tallyport.contracts.worker import RunResult, Trigger
 from tallyport.products import build_registry
 from tallyport.products.accounts import AccountsModule, account_currencies, account_ids
-from tallyport.products.base import Cancelled, Clock, StreamSnapshot, action_for, local_now
+from tallyport.products.base import Cancelled, Clock, action_for, local_now
 from tallyport.sync import health
 from tallyport.sync.state import ItemState, StateSource
 from tallyport.sync.writer import SerialWriter
@@ -68,6 +68,7 @@ DEFAULT_ITEM_MS: Final = 600
 DEFAULT_REFRESH_MS: Final = 10_000
 WAIT_SLICE_S: Final = 0.5  # cancel is checked this often while waiting to retry
 REASON_RETRY: Final = "waiting.retry"  # glossary key: "waiting for Plaid, retry in n s"
+CANCELLED: Final = "CANCELLED"  # record_failure's code for a bank rolled back by Cancel
 
 # Product errors that mark the product and let the bank carry on.
 _PRODUCT_STATE: Final = {
@@ -101,26 +102,26 @@ class _RunLookups:
             found = self.currencies.get(item_id, {}).get(account_id)
         return found or self.state.account_currency(item_id, account_id)
 
-    def previous_streams(self, item_id: str) -> dict[str, StreamSnapshot]:
-        return dict(self.state.previous_streams(item_id))
-
     def remember(self, item_id: str, resp: RawResponse) -> None:
         with self.lock:
             self.currencies[item_id] = account_currencies(resp)
 
 
 class Engine:
-    """SyncEngine over a ConnectionProvider, a SyncWriter and the database state."""
+    """SyncEngine over a ConnectionProvider, a SyncWriter and the database state.
+
+    The worker owns the run: it calls begin_run, builds the engine with that run_id,
+    and calls finish_run (and finishes the progress bar) after run() returns."""
 
     def __init__(
         self,
+        run_id: int,
         provider: ConnectionProvider,
         writer: SyncWriter,
         state: StateSource,
         secrets: SecretStore,
         *,
         identity: branding.Identity | None = None,
-        app_version: str = "0.0.0",
         modules: Sequence[ProductModule] | None = None,
         clock: Clock = local_now,
         sleep: Callable[[float], None] = time.sleep,
@@ -131,7 +132,7 @@ class Engine:
         self.state = state
         self.secrets = secrets
         self.identity = identity or branding.identity()
-        self.app_version = app_version
+        self.run_id = run_id
         self.clock = clock
         self.sleep = sleep
         self.backoff_s = tuple(
@@ -157,7 +158,7 @@ class Engine:
     ) -> SyncResult:
         writer = SerialWriter(self._writer_target)
         try:
-            run_id = writer.begin_run(trigger, self.app_version)
+            run_id = self.run_id
             items = self.state.items()
             sync_now = trigger == Trigger.MANUAL
             banks = [i for i in items if i.syncable]
@@ -184,11 +185,7 @@ class Engine:
                     for i in banks
                 ]
                 results += [f.result() for f in futures]
-            outcome = _run_result(results, cancel.cancelled())
-            codes = sorted({b.error_code for b in results if b.error_code})
-            writer.finish_run(run_id, outcome, ", ".join(codes) or None)
-            progress.committed()
-            return SyncResult(run_id, outcome, results)
+            return SyncResult(run_id, _run_result(results, cancel.cancelled()), results)
         finally:
             writer.shutdown()
 
@@ -255,6 +252,7 @@ class Engine:
             )
         except Cancelled:
             result.result = RunResult.CANCELLED
+            writer.record_failure(run_id, item.item_id, CANCELLED, None)  # not an error
         except _BankStopped as stop:
             result.result = stop.result
             result.error_code, result.request_id = stop.code, stop.request_id
@@ -582,4 +580,4 @@ def _run_result(banks: Sequence[BankResult], cancelled: bool) -> RunResult:
     return RunResult.NEEDS_USER
 
 
-__all__ = ["REASON_RETRY", "STEP_ACCOUNTS", "STEP_ITEM", "STEP_REFRESH", "Engine"]
+__all__ = ["CANCELLED", "REASON_RETRY", "STEP_ACCOUNTS", "STEP_ITEM", "STEP_REFRESH", "Engine"]
