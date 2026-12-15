@@ -146,6 +146,7 @@ Q_ADDED_SINCE: Final = (
     "SELECT COALESCE(SUM(i.added), 0) FROM sync_run_items i"  # glossary: ok
     " JOIN sync_runs r ON r.run_id = i.run_id WHERE r.started_at >= ?"
 )
+Q_DRIFT: Final = "SELECT MIN(first_seen_at) FROM schema_drift"  # glossary: ok
 Q_EVER_LINKED: Final = "SELECT COUNT(DISTINCT connection_id) FROM v_status"  # glossary: ok
 
 
@@ -302,3 +303,8 @@ class TrayData:
                 (stamp,),
             )[0][0]
         )
+
+    def drift_first_seen(self) -> dt.datetime | None:
+        """When Plaid first sent a field the app doesn't know (Activity: "Plaid added new
+        data fields"); the field names stay in diagnostics, never values."""
+        return parse_utc(self._rows(Q_DRIFT)[0][0])
