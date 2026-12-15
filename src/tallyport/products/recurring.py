@@ -2,17 +2,15 @@
 """Recurring streams through /transactions/recurring/get (phase 2, F6).
 
 Due on the first run each day, after new transactions on the bank, and on Sync
-now. Each stream is compared with what the database holds (Lookups.previous_streams):
-a new stream, or a change of amount, frequency, status, activity or predicted date,
-adds a recurring_stream_history row (rule 13); a new stream or a change of amount,
-frequency, status or activity also adds a notice for the Activity tab (names only,
-never amounts). If the plan lacks Recurring, the product is recorded as not
-enabled and syncing carries on (plan: products and plan limits).
+now. The module emits the current streams only: the writer compares them with
+what the database holds, keeps first_seen_at and last_changed_at, appends
+recurring_stream_history rows (rule 13) and raises the Activity notices. If the
+plan lacks Recurring, the product is recorded as not enabled and syncing carries
+on (plan: products and plan limits).
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
@@ -32,18 +30,13 @@ from tallyport.products.base import (
     Clock,
     Lookups,
     NoLookups,
-    StreamSnapshot,
     base_ctx,
     first_run_today,
     local_now,
     resolve_currency,
     state_allows,
     unknown_fields,
-    utc_iso,
 )
-
-NOTICE_NEW: Final = "notice.recurring_new"
-NOTICE_CHANGED: Final = "notice.recurring_changed"
 
 
 def _stream_table(rows_path: str) -> TableMap:
@@ -79,8 +72,6 @@ def _stream_table(rows_path: str) -> TableMap:
             FieldMap("status", "$.status", "TEXT", "text_or_unknown"),
             FieldMap("is_active", "$.is_active", "INTEGER", "bool_to_int", required=True),
             FieldMap("transaction_ids_json", "$.transaction_ids", "TEXT", "json_text"),
-            FieldMap("first_seen_at", "@first_seen_at", "TEXT", required=True),
-            FieldMap("last_changed_at", "@last_changed_at", "TEXT", required=True),
             *RAW_FIELDS,
         ),
     )
@@ -89,20 +80,6 @@ def _stream_table(rows_path: str) -> TableMap:
 INFLOW_TABLE = _stream_table("$.inflow_streams[*]")
 OUTFLOW_TABLE = _stream_table("$.outflow_streams[*]")
 _DIRECTIONS: Final = ((INFLOW_TABLE, "inflow"), (OUTFLOW_TABLE, "outflow"))
-
-# What the Activity tab calls a change (a new predicted date alone is history only).
-_NOTICE_KEYS: Final = (
-    "average_amount_minor",
-    "last_amount_minor",
-    "frequency",
-    "status",
-    "is_active",
-)
-_HISTORY_KEYS: Final = (*_NOTICE_KEYS, "predicted_next_date")
-
-
-def _snapshot(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {k: row[k] for k in _HISTORY_KEYS}
 
 
 class RecurringModule:
@@ -141,8 +118,6 @@ class RecurringModule:
     def normalize(self, item: ItemContext, raw: list[RawResponse]) -> NormalizedBatch:
         batch = NormalizedBatch(product=self.name, raw=list(raw))
         now = self._clock()
-        now_iso = utc_iso(now)
-        previous = self._lookups.previous_streams(item.item_id)
         streams: dict[str, dict[str, Any]] = {}
         for resp in raw:
             base = base_ctx(item, resp, now)
@@ -152,7 +127,6 @@ class RecurringModule:
                     if account_id in item.excluded_account_ids:
                         continue
                     amount = obj.get("average_amount") or {}
-                    prev = previous.get(str(obj.get("stream_id")))
                     ctx = (
                         dict(base)
                         | resolve_currency(
@@ -160,75 +134,13 @@ class RecurringModule:
                             amount.get("unofficial_currency_code"),
                             self._lookups.account_currency(item.item_id, account_id),
                         )
-                        | {
-                            "direction": direction,
-                            "first_seen_at": prev.first_seen_at if prev else now_iso,
-                            "last_changed_at": prev.last_changed_at if prev else now_iso,
-                        }
+                        | {"direction": direction}
                     )
                     row = fieldmap.apply(table.fields, obj, ctx)
                     streams[row["stream_id"]] = row
-        history: list[Mapping[str, Any]] = []
-        notices: list[Mapping[str, Any]] = []
-        for row in streams.values():
-            prev = previous.get(row["stream_id"])
-            new = _snapshot(row)
-            old = None if prev is None else {k: getattr(prev, k) for k in _HISTORY_KEYS}
-            if old == new:
-                continue
-            if prev is not None:
-                row["last_changed_at"] = now_iso
-            history.append(
-                {
-                    "stream_id": row["stream_id"],
-                    "seen_at": now_iso,
-                    "currency": row["currency"],
-                    "currency_exponent": row["currency_exponent"],
-                    **new,
-                }
-            )
-            if old is None or any(old[k] != new[k] for k in _NOTICE_KEYS):
-                notices.append(
-                    {
-                        "created_at": now_iso,
-                        "kind": "recurring_new" if old is None else "recurring_changed",
-                        "item_id": item.item_id,
-                        "message_key": NOTICE_NEW if old is None else NOTICE_CHANGED,
-                        # Names only, never amounts (rule 20 spirit; notices table).
-                        "args_json": json.dumps(
-                            {"merchant": row["merchant_name"] or row["description"]},
-                            ensure_ascii=False,
-                        ),
-                    }
-                )
-        batch.rows = {
-            "recurring_streams": list(streams.values()),
-            "recurring_stream_history": history,
-            "notices": notices,
-        }
+        batch.rows = {"recurring_streams": list(streams.values())}
         batch.unknown_fields = unknown_fields(raw)
         return batch
 
 
-def snapshot_from_row(row: Mapping[str, Any]) -> StreamSnapshot:
-    """A StreamSnapshot from a recurring_streams row (for Lookups implementations)."""
-    return StreamSnapshot(
-        average_amount_minor=int(row["average_amount_minor"]),
-        last_amount_minor=int(row["last_amount_minor"]),
-        frequency=str(row["frequency"]),
-        status=str(row["status"]),
-        is_active=int(row["is_active"]),
-        predicted_next_date=row["predicted_next_date"],
-        first_seen_at=str(row["first_seen_at"]),
-        last_changed_at=str(row["last_changed_at"]),
-    )
-
-
-__all__ = [
-    "INFLOW_TABLE",
-    "NOTICE_CHANGED",
-    "NOTICE_NEW",
-    "OUTFLOW_TABLE",
-    "RecurringModule",
-    "snapshot_from_row",
-]
+__all__ = ["INFLOW_TABLE", "OUTFLOW_TABLE", "RecurringModule"]

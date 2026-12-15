@@ -25,14 +25,13 @@ from tallyport.products.accounts import AccountsModule, account_currencies, acco
 from tallyport.products.base import (
     Cancelled,
     NoLookups,
-    StreamSnapshot,
     action_for,
     resolve_currency,
     unknown_fields,
 )
 from tallyport.products.investments import InvestmentsModule, window_for
 from tallyport.products.liabilities import LiabilitiesModule
-from tallyport.products.recurring import RecurringModule, snapshot_from_row
+from tallyport.products.recurring import RecurringModule
 from tallyport.products.transactions import MAX_PAGINATION_RESTARTS, TransactionsModule
 from tallyport.storage.migrations import m0001_initial
 from tallyport.testing.fakes import FakeProvider
@@ -49,6 +48,8 @@ WRITER_FILLED = {
     "removed_run_id",
     "replaced_by_account_id",
     "closed_at",
+    "first_seen_at",
+    "last_changed_at",
     "history_id",
     "notice_id",
     "run_id",
@@ -513,84 +514,27 @@ def test_investments_due_and_errors() -> None:
 
 
 class Lookups:
-    def __init__(self, previous: dict[str, StreamSnapshot] | None = None) -> None:
-        self.previous = previous or {}
-
     def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None:
         return ("CAD", False)
 
-    def previous_streams(self, item_id: str) -> Mapping[str, StreamSnapshot]:
-        return self.previous
 
-
-def test_recurring_first_sight_flags_every_stream_new() -> None:
+def test_recurring_streams_only_the_writer_keeps_history() -> None:
     resp = recorded("user_good", "08")
     module = RecurringModule(clock, Lookups())
     fake = FakeProvider.from_recorded(RECORDED / "user_good")
     assert module.fetch(fake, item(), never, noop)[0].endpoint == "/transactions/recurring/get"
     batch = module.normalize(item(), [resp])
+    assert set(batch.rows) == {"recurring_streams"}  # history and notices: the writer's
     streams = batch.rows["recurring_streams"]
     assert len(streams) == 8
     check_rows("recurring_streams", streams)
-    check_rows("recurring_stream_history", batch.rows["recurring_stream_history"])
-    check_rows("notices", batch.rows["notices"])
     check_plaid_json(streams)
+    assert not any("first_seen_at" in s or "last_changed_at" in s for s in streams)
     assert {s["direction"] for s in streams} == {"inflow", "outflow"}
     assert all(s["currency"] == "CAD" for s in streams)  # no code in Sandbox: the account's
-    assert len(batch.rows["recurring_stream_history"]) == 8
-    notices = batch.rows["notices"]
-    assert {n["kind"] for n in notices} == {"recurring_new"}
-    for n in notices:
-        args = json.loads(n["args_json"])
-        assert set(args) == {"merchant"}
-        assert not any(ch.isdigit() for ch in args["merchant"] if args["merchant"] == "")
     payment = next(s for s in streams if s["stream_id"] == "zvQQmxKjJgcX3e5Br5EZCKQbPQgExBCoWyVr6")
     assert payment["average_amount_minor"] == 207850
-    assert payment["first_seen_at"] == "2026-12-15T14:30:00Z"
     assert len(json.loads(payment["transaction_ids_json"])) == 24
-
-
-def test_recurring_unchanged_changed_and_date_only() -> None:
-    resp = recorded("user_good", "08")
-    rows = RecurringModule(clock, Lookups()).normalize(item(), [resp]).rows["recurring_streams"]
-    old = "2026-11-01T00:00:00Z"
-    previous = {
-        r["stream_id"]: snapshot_from_row(r | {"first_seen_at": old, "last_changed_at": old})
-        for r in rows
-    }
-    batch = RecurringModule(clock, Lookups(previous)).normalize(item(), [resp])
-    assert batch.rows["recurring_stream_history"] == [] and batch.rows["notices"] == []
-    assert all(
-        s["first_seen_at"] == old and s["last_changed_at"] == old
-        for s in batch.rows["recurring_streams"]
-    )
-    sid = rows[0]["stream_id"]
-    pricier = previous | {
-        sid: snapshot_from_row(
-            dict(rows[0])
-            | {
-                "average_amount_minor": rows[0]["average_amount_minor"] + 100,
-                "first_seen_at": old,
-                "last_changed_at": old,
-            }
-        )
-    }
-    batch = RecurringModule(clock, Lookups(pricier)).normalize(item(), [resp])
-    (hist,) = batch.rows["recurring_stream_history"]
-    assert (
-        hist["stream_id"] == sid and hist["average_amount_minor"] == rows[0]["average_amount_minor"]
-    )
-    assert [n["kind"] for n in batch.rows["notices"]] == ["recurring_changed"]
-    changed = next(s for s in batch.rows["recurring_streams"] if s["stream_id"] == sid)
-    assert changed["last_changed_at"] == "2026-12-15T14:30:00Z" and changed["first_seen_at"] == old
-    moved = previous | {
-        sid: snapshot_from_row(
-            dict(rows[0])
-            | {"predicted_next_date": "2020-01-01", "first_seen_at": old, "last_changed_at": old}
-        )
-    }
-    batch = RecurringModule(clock, Lookups(moved)).normalize(item(), [resp])
-    assert len(batch.rows["recurring_stream_history"]) == 1 and batch.rows["notices"] == []
 
 
 def test_recurring_due_errors_and_excluded() -> None:
@@ -621,7 +565,6 @@ def test_base_helpers() -> None:
     }
     assert resolve_currency(None, None)["currency"] == "USD"
     assert NoLookups().account_currency("i", "a") is None
-    assert NoLookups().previous_streams("i") == {}
     assert action_for({}, "SOMETHING_NEW") is ErrorAction.BUG
     unknown_endpoint = RawResponse("/new/endpoint", "{}", {"x": 1}, None, 200, 0)
     assert unknown_fields([unknown_endpoint]) == []
