@@ -44,7 +44,12 @@ from tallyport.testing.fakes import FakeMutex
 from tallyport.worker import main as wm
 from tallyport.worker import schedule as sch
 from tallyport.worker.cancel import request_cancel
-from tallyport.worker.services import ServicesNotWired
+from tallyport.worker.services import (
+    DatabaseInUseError,
+    ImportFailedError,
+    KeyRotationError,
+    ServicesNotWired,
+)
 
 IDENT = branding.Identity(app_id="acme", display_name="Acme")
 
@@ -143,8 +148,41 @@ class Services:
         self.opened = self.closed = False
         self.open_error: BaseException | None = None
         self.timings_error = False
+        self.calls: list[str] = []
+        self.rotation_pending = False
+        self.rotate_error: Exception | None = None
+        self.rebuild_error: Exception | None = None
+        self.rebuilt: list[Sequence[str] | None] = []
+        self.import_error: Exception | None = None
+        self.imported: list[BankStatus] = [BankStatus("item-u", "Upstream Bank", "ok")]
+
+    def finish_interrupted_rotation(self) -> bool:
+        self.calls.append("finish_rotation")
+        assert IDENT.mutex_sync in FakeMutex.held  # done under the sync mutex
+        return self.rotation_pending
+
+    def rotate_database_key(self) -> None:
+        self.calls.append("rotate")
+        if self.rotate_error is not None:
+            raise self.rotate_error
+
+    def rebuilder(self) -> Services:
+        return self
+
+    def rebuild(self, tables: Sequence[str] | None = None) -> dict[str, int]:
+        if self.rebuild_error is not None:
+            raise self.rebuild_error
+        self.rebuilt.append(tables)
+        return {"transactions": 12}
+
+    def import_upstream(self, ini: Path, db: Path, *, secure_delete: bool) -> list[BankStatus]:
+        self.calls.append(f"import:{ini.name}:{db.name}:{secure_delete}")
+        if self.import_error is not None:
+            raise self.import_error
+        return list(self.imported)
 
     def open(self) -> None:
+        self.calls.append("open")
         if self.open_error is not None:
             raise self.open_error
         self.opened = True
@@ -578,3 +616,92 @@ def test_open_browser_uses_webbrowser(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(wm.webbrowser, "open", lambda url: opened.append(url) or True)
     wm._open_browser("http://127.0.0.1:1/x")
     assert opened == ["http://127.0.0.1:1/x"]
+
+
+def test_interrupted_rotation_is_settled_before_the_database_opens(h: Harness) -> None:
+    h.svc.rotation_pending = True
+    assert h.run("status") == ExitCode.OK
+    assert h.svc.calls[:2] == ["finish_rotation", "open"]
+    assert FakeMutex.held == set()
+
+
+def test_interrupted_rotation_check_skipped_while_a_sync_runs(h: Harness) -> None:
+    other = FakeMutex(IDENT.mutex_sync)
+    other.acquire()
+    assert h.run("status") == ExitCode.OK
+    assert "finish_rotation" not in h.svc.calls
+    other.release()
+
+
+def test_rotation_errors_needing_recovery_map_to_secrets_unavailable(h: Harness) -> None:
+    def broken() -> bool:
+        raise SecretUnavailable("no key opens the file")
+
+    h.svc.finish_interrupted_rotation = broken  # type: ignore[method-assign]
+    assert h.run("status") == ExitCode.SECRETS_UNAVAILABLE
+    assert FakeMutex.held == set()
+
+
+def test_rotate_key(h: Harness) -> None:
+    assert h.run("rotate-key") == ExitCode.OK
+    assert h.status()["message_key"] == wm.MessageKey.KEY_ROTATED
+    assert "rotate" in h.svc.calls
+    h.svc.rotate_error = DatabaseInUseError()
+    assert h.run("rotate-key") == ExitCode.FAILED
+    assert h.status()["message_key"] == wm.MessageKey.DATABASE_IN_USE
+    h.svc.rotate_error = KeyRotationError()
+    assert h.run("rotate-key") == ExitCode.FAILED
+    assert h.status()["message_key"] == wm.MessageKey.KEY_ROTATION_FAILED
+    assert FakeMutex.held == set()
+
+
+def test_rotate_key_never_waits_for_a_sync(h: Harness) -> None:
+    other = FakeMutex(IDENT.mutex_sync)
+    other.acquire()
+    assert h.run("rotate-key") == ExitCode.SKIPPED_RUNNING
+    assert "rotate" not in h.svc.calls
+    other.release()
+
+
+def test_rebuild(h: Harness) -> None:
+    assert h.run("rebuild") == ExitCode.OK
+    assert h.run("rebuild", "--tables", "transactions, balances") == ExitCode.OK
+    assert h.svc.rebuilt == [None, ["transactions", "balances"]]
+    assert h.status()["message_key"] == wm.MessageKey.REBUILT
+    assert h.run("rebuild", "--tables", " , ") == ExitCode.USAGE
+    h.svc.rebuild_error = ValueError("unknown table nope")
+    assert h.run("rebuild", "--tables", "nope") == ExitCode.USAGE
+    assert h.status()["command"] == "rebuild"
+    assert FakeMutex.held == set()
+
+
+def test_rebuild_waits_its_turn_behind_a_sync(h: Harness) -> None:
+    other = FakeMutex(IDENT.mutex_sync)
+    other.acquire()
+    assert h.run("rebuild") == ExitCode.SKIPPED_RUNNING
+    assert h.svc.rebuilt == []
+    other.release()
+
+
+def test_import_upstream(h: Harness) -> None:
+    ini, db = h.tmp / "plaid.ini", h.tmp / "transactions.db"
+    ini.write_text("[x]", encoding="utf-8")
+    db.write_bytes(b"")
+    args = ["import-upstream", "--ini", str(ini), "--db", str(db)]
+    assert h.run(*args, "--secure-delete") == ExitCode.OK
+    assert "import:plaid.ini:transactions.db:True" in h.svc.calls
+    st = h.status()
+    assert st["banks"][0]["item_id"] == "item-u" and st["message_key"] == wm.MessageKey.IMPORTED
+    h.svc.imported.append(BankStatus("item-v", "Other", "login_required", "ITEM_LOGIN_REQUIRED"))
+    assert h.run(*args) == ExitCode.NEEDS_USER
+    h.svc.import_error = ImportFailedError()
+    assert h.run(*args) == ExitCode.FAILED
+    assert h.status()["message_key"] == wm.MessageKey.IMPORT_FAILED
+    assert FakeMutex.held == set()
+
+
+def test_import_upstream_missing_files_are_usage_errors(h: Harness) -> None:
+    args = ["import-upstream", "--ini", str(h.tmp / "no.ini"), "--db", str(h.tmp / "no.db")]
+    assert h.run(*args) == ExitCode.USAGE
+    assert not any(c.startswith("import:") for c in h.svc.calls)
+    assert h.run("import-upstream", "--ini", "x") == ExitCode.USAGE

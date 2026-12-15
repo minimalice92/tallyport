@@ -20,6 +20,10 @@ Sync runs follow the plan's Scheduling section:
 Commands that change connections (link, relogin, update-accounts, replace,
 replace-apply, remove) take the same locks, waiting up to two minutes for a running
 sync to end, so Plaid data still has one writer at a time (rule 21).
+
+Database maintenance also holds the sync mutex: `rotate-key` (no waiting: exit 4 if a
+sync runs), `rebuild` and `import-upstream`. Before the database opens, every command
+settles a key rotation a crash interrupted (contract v3).
 """
 
 from __future__ import annotations
@@ -62,7 +66,13 @@ from tallyport.worker import schedule as sch
 from tallyport.worker.cancel import FileCancel
 from tallyport.worker.files import write_atomic
 from tallyport.worker.progress import ProgressFile
-from tallyport.worker.services import ServicesNotWired, WorkerServices
+from tallyport.worker.services import (
+    DatabaseInUseError,
+    ImportFailedError,
+    KeyRotationError,
+    ServicesNotWired,
+    WorkerServices,
+)
 from tallyport.worker.timings import StepTimings
 
 log = logging.getLogger(__name__)
@@ -102,6 +112,12 @@ class MessageKey:
     INTERNAL = "worker.internal_error"
     UPDATE_AVAILABLE = "worker.update_available"
     UP_TO_DATE = "worker.up_to_date"
+    KEY_ROTATED = "worker.key_rotated"
+    KEY_ROTATION_FAILED = "worker.key_rotation_failed"
+    DATABASE_IN_USE = "worker.database_in_use"
+    REBUILT = "worker.rebuilt"
+    IMPORTED = "worker.imported"
+    IMPORT_FAILED = "worker.import_failed"
 
     @classmethod
     def all(cls) -> frozenset[str]:
@@ -131,6 +147,13 @@ class _Parser(argparse.ArgumentParser):
         raise UsageError(message or f"exit {status}")
 
 
+def _table_list(text: str) -> list[str]:
+    tables = [t.strip() for t in text.split(",") if t.strip()]
+    if not tables:
+        raise argparse.ArgumentTypeError("--tables needs at least one table name")
+    return tables
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(prog="worker", add_help=False)
     sub = p.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -157,6 +180,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--keep-data", action="store_true")
     cmd(Command.STATUS)
     cmd(Command.CHECK_UPDATE)
+    cmd(Command.ROTATE_KEY)
+    cmd(Command.REBUILD).add_argument("--tables", type=_table_list)
+    s = cmd(Command.IMPORT_UPSTREAM)
+    s.add_argument("--ini", type=Path, required=True)
+    s.add_argument("--db", type=Path, required=True)
+    s.add_argument("--secure-delete", action="store_true")
     return p
 
 
@@ -344,9 +373,11 @@ class Worker:
             log.exception("release check failed")
 
     # --- connections ---------------------------------------------------------------------
-    def _with_locks(self, command: Command, fn: Callable[[], Outcome]) -> Outcome:
+    def _with_locks(
+        self, command: Command, fn: Callable[[], Outcome], wait_s: float = LOCK_WAIT_S
+    ) -> Outcome:
         locks = _Locks(self.env)
-        if not locks.acquire(LOCK_WAIT_S):
+        if not locks.acquire(wait_s):
             return self._status(command, ExitCode.SKIPPED_RUNNING, message_key=MessageKey.BUSY)
         try:
             return fn()
@@ -444,6 +475,64 @@ class Worker:
             message_key=MessageKey.UPDATE_AVAILABLE if rel else MessageKey.UP_TO_DATE,
         )
 
+    # --- database maintenance ------------------------------------------------------------
+    def rotate_key(self, args: argparse.Namespace) -> Outcome:
+        """No waiting: a sync in progress means try later (exit 4), per the contract."""
+
+        def run() -> Outcome:
+            try:
+                self.s.rotate_database_key()
+            except DatabaseInUseError:
+                log.warning("key rotation refused: the database is open elsewhere")
+                return self._status(
+                    Command.ROTATE_KEY, ExitCode.FAILED, message_key=MessageKey.DATABASE_IN_USE
+                )
+            except KeyRotationError:
+                log.error("key rotation did not complete")
+                return self._status(
+                    Command.ROTATE_KEY,
+                    ExitCode.FAILED,
+                    message_key=MessageKey.KEY_ROTATION_FAILED,
+                )
+            log.info("database key rotated")
+            return self._status(Command.ROTATE_KEY, ExitCode.OK, message_key=MessageKey.KEY_ROTATED)
+
+        return self._with_locks(Command.ROTATE_KEY, run, wait_s=0.0)
+
+    def rebuild(self, args: argparse.Namespace) -> Outcome:
+        def run() -> Outcome:
+            try:
+                counts = self.s.rebuilder().rebuild(args.tables)
+            except ValueError as ex:
+                raise UsageError(f"rebuild: {ex}") from None
+            log.info("rebuilt %s", ", ".join(f"{t}={n}" for t, n in sorted(counts.items())))
+            return self._status(Command.REBUILD, ExitCode.OK, message_key=MessageKey.REBUILT)
+
+        return self._with_locks(Command.REBUILD, run)
+
+    def import_upstream(self, args: argparse.Namespace) -> Outcome:
+        for path in (args.ini, args.db):
+            if not path.is_file():
+                raise UsageError(f"import-upstream: {path.name} not found")
+
+        def run() -> Outcome:
+            try:
+                banks = self.s.import_upstream(
+                    args.ini, args.db, secure_delete=bool(args.secure_delete)
+                )
+            except ImportFailedError as ex:
+                log.error("upstream import failed: %s", type(ex).__name__)
+                return self._status(
+                    Command.IMPORT_UPSTREAM, ExitCode.FAILED, message_key=MessageKey.IMPORT_FAILED
+                )
+            log.info("imported %d connections from plaid-sync", len(banks))
+            code = ExitCode.NEEDS_USER if any(b.health != "ok" for b in banks) else ExitCode.OK
+            return self._status(
+                Command.IMPORT_UPSTREAM, code, banks=banks, message_key=MessageKey.IMPORTED
+            )
+
+        return self._with_locks(Command.IMPORT_UPSTREAM, run)
+
     def dispatch(self, args: argparse.Namespace) -> Outcome:
         handlers: dict[str, Callable[[argparse.Namespace], Outcome]] = {
             Command.SYNC: self.sync,
@@ -455,6 +544,9 @@ class Worker:
             Command.REMOVE: self.remove,
             Command.STATUS: self.status,
             Command.CHECK_UPDATE: self.check_update,
+            Command.ROTATE_KEY: self.rotate_key,
+            Command.REBUILD: self.rebuild,
+            Command.IMPORT_UPSTREAM: self.import_upstream,
         }
         return handlers[args.command](args)
 
@@ -512,6 +604,19 @@ def default_services(env: Env) -> WorkerServices:
     return wiring.build_services(env.identity, env.local_appdata)
 
 
+def finish_interrupted_rotation(services: WorkerServices, env: Env) -> None:
+    """Before the database opens: settle a key rotation a crash interrupted (lane B),
+    holding the sync mutex. If a sync holds it, that process has already done this."""
+    locks = _Locks(env)
+    if not locks.acquire(0.0):
+        return
+    try:
+        if services.finish_interrupted_rotation():
+            log.warning("finished an interrupted database key rotation")
+    finally:
+        locks.release()
+
+
 SECRETS_ERRORS: Final = (SecretUnavailable, KeyMissing, KeyInvalid, WrongKeyError)
 
 
@@ -529,6 +634,7 @@ def run(
         args = build_parser().parse_args(list(sys.argv[1:] if argv is None else argv))
         command, status_file = args.command, args.status_file
         services = (services_factory or default_services)(env)
+        finish_interrupted_rotation(services, env)
         services.open()
         outcome = Worker(services, env).dispatch(args)
     except UsageError as ex:
