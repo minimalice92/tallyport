@@ -27,6 +27,7 @@ class FakeWriter:
         self.runs: list[tuple[str, str]] = []
         self.commits: list[ItemUpdate] = []
         self.failures: list[tuple[int, str, str, str | None]] = []
+        self.failure_calls: list[tuple[str | None, int | None, int | None]] = []
         self.finished: list[tuple[int, str, str | None]] = []
         self.threads: set[str] = set()
         self.fail_commit_for: set[str] = set()
@@ -48,10 +49,19 @@ class FakeWriter:
         self.commits.append(update)
 
     def record_failure(
-        self, run_id: int, item_id: str, error_code: str, request_id: str | None
+        self,
+        run_id: int,
+        item_id: str,
+        error_code: str,
+        request_id: str | None,
+        *,
+        endpoint: str | None = None,
+        http_status: int | None = None,
+        duration_ms: int | None = None,
     ) -> None:
         self._seen()
         self.failures.append((run_id, item_id, error_code, request_id))
+        self.failure_calls.append((endpoint, http_status, duration_ms))
 
     def finish_run(self, run_id: int, result: str, error_summary: str | None) -> None:
         self._seen()

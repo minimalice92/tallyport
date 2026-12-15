@@ -226,7 +226,9 @@ def test_item_error_in_item_get_marks_relogin_and_stops_the_bank() -> None:
     ],
 )
 def test_user_errors_during_sync_commit_the_status_not_the_cursor(code: str, status: str) -> None:
-    err = ProviderError("/transactions/sync", code, request_id="req-7", http_status=400)
+    err = ProviderError(
+        "/transactions/sync", code, request_id="req-7", http_status=400, duration_ms=33
+    )
     bank = good_bank(**{"/transactions/sync": err})
     eng, writer, slept = make({"b1": bank})
     result, _ = run(eng)
@@ -242,6 +244,8 @@ def test_user_errors_during_sync_commit_the_status_not_the_cursor(code: str, sta
         "request_id": "req-7",
     }
     assert slept == [] and len(bank.calls_to("/transactions/sync")) == 1  # never retried
+    assert writer.failures == [(7, "b1", code, "req-7")]
+    assert writer.failure_calls == [("/transactions/sync", 400, 33)]
     assert not bank.calls_to("/liabilities/get")
 
 
@@ -282,6 +286,7 @@ def test_one_bank_failing_never_stops_the_others() -> None:
     assert writer.commits_for("bad") == []  # nothing of the failed phase committed
     assert len(writer.commits_for("good")) == 2
     assert ("bad", "TIMEOUT") in {(f[1], f[2]) for f in writer.failures}
+    assert writer.failure_calls == [("/accounts/get", None, 0)]
 
 
 def test_product_errors_mark_the_product_and_the_bank_carries_on() -> None:
@@ -336,6 +341,7 @@ def test_unknown_error_is_a_bug_logged_with_its_request_id(
     assert "rid-9" in caplog.text and slept == []
     assert len(writer.commits) == 2  # phase 1 and the rest of phase 2 still commit
     assert writer.failures == [(7, "b1", "SOMETHING_NEW", "rid-9")]
+    assert writer.failure_calls == [("/transactions/recurring/get", None, 0)]
     assert "access-sandbox" not in caplog.text
 
 
