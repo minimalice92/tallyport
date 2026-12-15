@@ -190,7 +190,15 @@ class DbSyncWriter:
 
     # --- failures ----------------------------------------------------------------------
     def record_failure(
-        self, run_id: int, item_id: str, error_code: str, request_id: str | None
+        self,
+        run_id: int,
+        item_id: str,
+        error_code: str,
+        request_id: str | None,
+        *,
+        endpoint: str | None = None,
+        http_status: int | None = None,
+        duration_ms: int | None = None,
     ) -> None:
         """The bank's update was rolled back. Record the outcome for the run and, for
         errors the user must act on (or bugs), on the Item; transient errors and
@@ -208,13 +216,22 @@ class DbSyncWriter:
                 " WHERE run_id = ? AND item_id = ?",
                 (None if action is None else error_code, request_id, run_id, item_id),
             )
-            if request_id is not None and action is not None:
-                # The failing call's endpoint is not part of this interface.
+            if action is not None and (request_id is not None or endpoint is not None):
                 self.conn.execute(
                     "INSERT INTO plaid_calls (run_id, item_id, endpoint, request_id, error_code,"
                     " http_status, duration_ms, called_at, plaid_api_version)"
-                    " VALUES (?, ?, 'unknown', ?, ?, NULL, 0, ?, ?)",
-                    (run_id, item_id, request_id, error_code, now, PLAID_API_VERSION),
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        run_id,
+                        item_id,
+                        endpoint or "unknown",
+                        request_id,
+                        error_code,
+                        http_status,
+                        duration_ms or 0,
+                        now,
+                        PLAID_API_VERSION,
+                    ),
                 )
             if action is None or action is ErrorAction.TRANSIENT:
                 return
@@ -608,7 +625,9 @@ class DbSyncWriter:
             )
             if cur.rowcount:
                 key, nick = self.conn.execute(
-                    "SELECT a.account_key, k.nickname FROM accounts a JOIN account_keys k"
+                    "SELECT a.account_key, COALESCE(NULLIF(k.nickname, ''), a.name,"
+                    " CASE WHEN a.mask IS NOT NULL THEN '...' || a.mask END, '')"
+                    " FROM accounts a LEFT JOIN account_keys k"
                     " ON k.account_key = a.account_key WHERE a.account_id = ?",
                     (account_id,),
                 ).fetchone()
@@ -736,9 +755,27 @@ class ThreadedSyncWriter:
         self.submit_item(update).result()
 
     def record_failure(
-        self, run_id: int, item_id: str, error_code: str, request_id: str | None
+        self,
+        run_id: int,
+        item_id: str,
+        error_code: str,
+        request_id: str | None,
+        *,
+        endpoint: str | None = None,
+        http_status: int | None = None,
+        duration_ms: int | None = None,
     ) -> None:
-        self._submit(lambda w: w.record_failure(run_id, item_id, error_code, request_id)).result()
+        self._submit(
+            lambda w: w.record_failure(
+                run_id,
+                item_id,
+                error_code,
+                request_id,
+                endpoint=endpoint,
+                http_status=http_status,
+                duration_ms=duration_ms,
+            )
+        ).result()
 
     def finish_run(self, run_id: int, result: str, error_summary: str | None) -> None:
         self._submit(lambda w: w.finish_run(run_id, result, error_summary)).result()
