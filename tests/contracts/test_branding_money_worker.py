@@ -149,3 +149,10 @@ def test_progress_banks_and_replace_matches_round_trip() -> None:
         account_matches=[worker.AccountMatch("acct_1", "acc_new", "Plaid Checking", "0000", 95)],
     )
     assert json.loads(status.to_json())["account_matches"][0]["score"] == 95
+
+
+def test_plaid_to_minor_out_of_range() -> None:
+    from tallyport.money import plaid_to_minor
+
+    with pytest.raises(MoneyError):
+        plaid_to_minor(Decimal("1e999999"), 2)

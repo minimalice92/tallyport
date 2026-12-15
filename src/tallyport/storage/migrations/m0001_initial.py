@@ -119,7 +119,7 @@ S.tables.append(
             Col(
                 "owner",
                 "TEXT",
-                "Who writes it: sync, user, operational, reference, view.",
+                "Who writes it: sync, user, shared (worker and tray), operational, reference, view.",
                 "NOT NULL",
             ),
             Col("since_version", "INTEGER", "Migration that introduced it.", "NOT NULL"),

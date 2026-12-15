@@ -215,3 +215,18 @@ def test_every_recorded_amount_converts_exactly_or_rounds_half_even() -> None:
     assert plaid_to_minor(Decimal("0.125"), 2) == 12
     assert plaid_to_minor(Decimal("0.135"), 2) == 14
     assert plaid_to_minor("-23631.9805", 2) == -2363198
+
+
+def test_link_poll_errors_are_classified() -> None:
+    for code in ("LINK_ABANDONED", "LINK_EXPIRED"):
+        assert products.classify(code) is products.ErrorAction.LINK_ABANDONED
+
+
+def test_table_sets_cover_every_table() -> None:
+    from tallyport.contracts.storage import PLAID_TABLES, SHARED_TABLES, USER_TABLES
+    from tallyport.storage.migrations import m0001_initial
+
+    owners = {t.name: t.owner for t in m0001_initial.SCHEMA.tables}
+    assert {n for n, o in owners.items() if o == "sync"} == PLAID_TABLES
+    assert {n for n, o in owners.items() if o == "user"} == USER_TABLES
+    assert {n for n, o in owners.items() if o == "shared"} == SHARED_TABLES
