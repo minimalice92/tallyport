@@ -69,6 +69,8 @@ log = logging.getLogger(__name__)
 
 LOCK_WAIT_S: Final = 120.0  # connection commands wait this long for a running sync
 PROCESS_NAME: Final = "worker"
+# Lane B's log setup, named from this package so no app name is written here (rule 25).
+LOGSETUP_MODULE: Final = __name__.split(".")[0] + ".secrets.logsetup"
 
 RESULT_EXIT: Final = {
     RunResult.OK: ExitCode.OK,
@@ -486,7 +488,7 @@ def setup_logging() -> None:
     missing standard streams are replaced so nothing crashes on a stray write.
     """
     try:
-        mod = importlib.import_module("tallyport.secrets.logsetup")
+        mod = importlib.import_module(LOGSETUP_MODULE)
     except ImportError:
         for name in ("stdout", "stderr"):
             if getattr(sys, name) is None:
