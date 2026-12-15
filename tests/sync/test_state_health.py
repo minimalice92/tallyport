@@ -55,9 +55,6 @@ def test_excluded_accounts_and_lookups(conn: Any) -> None:
     code, unofficial = src.account_currency(item_id, acct) or ("", True)
     assert len(code) == 3 and unofficial is False
     assert src.account_currency(item_id, "nope") is None
-    (stream_item,) = conn.execute("SELECT item_id FROM recurring_streams LIMIT 1").fetchone()
-    streams = src.previous_streams(stream_item)
-    assert streams and all(s.first_seen_at for s in streams.values())
 
 
 def test_parse_utc() -> None:

@@ -13,7 +13,6 @@ from tallyport import branding
 from tallyport.contracts.products import ProductState
 from tallyport.contracts.provider import ProviderError
 from tallyport.contracts.storage import ItemUpdate
-from tallyport.products.base import StreamSnapshot
 from tallyport.sync.state import ItemState, ProductStatus
 from tallyport.testing.fakes import FakeProvider, MemorySecretStore
 
@@ -66,19 +65,11 @@ class FakeWriter:
 
 
 class MemoryState:
-    def __init__(
-        self,
-        items: list[ItemState],
-        streams: Mapping[str, Mapping[str, StreamSnapshot]] | None = None,
-    ) -> None:
+    def __init__(self, items: list[ItemState]) -> None:
         self._items = items
-        self._streams = streams or {}
 
     def items(self) -> list[ItemState]:
         return list(self._items)
-
-    def previous_streams(self, item_id: str) -> Mapping[str, StreamSnapshot]:
-        return self._streams.get(item_id, {})
 
     def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None:
         return None

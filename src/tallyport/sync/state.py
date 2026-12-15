@@ -17,8 +17,6 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 from tallyport.contracts.products import ProductState
-from tallyport.products.base import StreamSnapshot
-from tallyport.products.recurring import snapshot_from_row
 
 # items.status values the engine does not sync: the user must act first (re-login,
 # fix at the bank, a new link) or the connection is gone.
@@ -54,7 +52,6 @@ class ItemState:
 @runtime_checkable
 class StateSource(Protocol):
     def items(self) -> list[ItemState]: ...
-    def previous_streams(self, item_id: str) -> Mapping[str, StreamSnapshot]: ...
     def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None: ...
 
 
@@ -119,15 +116,6 @@ class SqlStateSource:
                 )
             )
         return out
-
-    def previous_streams(self, item_id: str) -> Mapping[str, StreamSnapshot]:
-        rows = self._rows(
-            "SELECT stream_id, average_amount_minor, last_amount_minor, frequency, status,"
-            " is_active, predicted_next_date, first_seen_at, last_changed_at"
-            " FROM recurring_streams WHERE item_id = ?",
-            (item_id,),
-        )
-        return {r["stream_id"]: snapshot_from_row(r) for r in rows}
 
     def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None:
         rows = self._rows(
