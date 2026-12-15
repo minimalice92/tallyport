@@ -2,13 +2,14 @@
 """Repository checks that fail the build (docs/PLAN.md, Guardrails in CI).
 
     python tools/repo_checks.py all                    # every check below except dco
-    python tools/repo_checks.py private|spdx|names|schema|catalog|settings|docs|pending
+    python tools/repo_checks.py private|spdx|names|schema|catalog|settings|docs|glossary
     python tools/repo_checks.py dco --range BASE..HEAD
 
 schema: no schema statement outside migrations. catalog: every table, view and
 column has a described catalog entry. settings: the settings registry is
-consistent. docs: docs/schema.md matches the catalog. Checks whose module does
-not exist yet (the glossary) are listed in PENDING until it does.
+consistent. docs: docs/schema.md matches the catalog. glossary: no user-visible
+text in src/tallyport/ui/ outside glossary.py (mark a false positive with
+`# glossary: ok`). PENDING lists any check whose module does not exist yet.
 """
 
 from __future__ import annotations
@@ -120,9 +121,61 @@ def check_names(files: list[str]) -> list[str]:
     return errs
 
 
-PENDING = {
-    "glossary-strings": "src/tallyport/ui/glossary.py",
-}
+PENDING: dict[str, str] = {}
+
+UI_DIR = "src/tallyport/ui/"
+GLOSSARY = UI_DIR + "glossary.py"
+GLOSSARY_OK = "glossary: ok"  # line comment for a string that is not user-visible
+LOG_NAMES = {"log", "logger", "logging", "_log", "LOG"}
+
+
+def _ui_text_like(text: str) -> bool:
+    """Looks like words a user reads: a letter, and a space or a capitalised word."""
+    t = text.strip()
+    if not any(c.isalpha() for c in t):
+        return False
+    if " " in t:
+        return True
+    return t[:1].isupper() and t[1:].islower() and len(t) > 1
+
+
+def check_glossary(files: list[str]) -> list[str]:
+    """User-visible text lives only in the glossary file (rule 22). Heuristic: in
+    src/tallyport/ui/, any non-docstring string literal that reads like words, outside
+    logging calls, is an error unless its line says `# glossary: ok`."""
+    import ast
+
+    errs = []
+    for f in files:
+        if not (f.startswith(UI_DIR) and f.endswith(".py")) or f == GLOSSARY:
+            continue
+        source = (ROOT / f).read_text(encoding="utf-8")
+        lines = source.splitlines()
+        tree = ast.parse(source)
+        skip: set[int] = set()
+        for node in ast.walk(tree):
+            body = getattr(node, "body", None)
+            if isinstance(body, list) and body and isinstance(body[0], ast.Expr):
+                v = body[0].value
+                if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                    skip.add(id(v))  # docstring
+            if isinstance(node, ast.Call):
+                fn = node.func
+                base = fn.value if isinstance(fn, ast.Attribute) else None
+                if isinstance(base, ast.Name) and base.id in LOG_NAMES:
+                    for sub in ast.walk(node):
+                        skip.add(id(sub))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in skip
+                and _ui_text_like(node.value)
+                and GLOSSARY_OK not in lines[node.lineno - 1]
+            ):
+                errs.append(f"{f}:{node.lineno}: user-visible text outside the glossary (rule 22)")
+    return errs
+
 
 MIGRATIONS_DIR = "src/tallyport/storage/migrations/"
 # Schema statements may appear only in migrations (and in tests and tools that build
@@ -256,6 +309,7 @@ def main() -> int:
             "catalog",
             "settings",
             "docs",
+            "glossary",
             "pending",
             "dco",
         ],
@@ -282,6 +336,8 @@ def main() -> int:
         errs += check_settings()
     if a.check in ("all", "docs"):
         errs += check_generated_docs()
+    if a.check in ("all", "glossary"):
+        errs += check_glossary(files)
     if a.check in ("all", "pending"):
         errs += check_pending()
     for e in errs:
