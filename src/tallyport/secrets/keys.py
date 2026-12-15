@@ -18,9 +18,14 @@ from typing import Final
 from tallyport import branding
 from tallyport.contracts.platform import SecretStore
 from tallyport.contracts.provider import Environment
+from tallyport.secrets.scrubber import default_scrubber
 
 ENV_CLIENT_ID: Final = "PLAID_CLIENT_ID"
 ENV_SECRET: Final = "PLAID_SECRET"  # noqa: S105 (a variable name, not a secret)
+
+# The backup passphrase protects the bank tokens inside every backup (rule 10), so it
+# must resist guessing offline. The wizard and Options say this number.
+MIN_BACKUP_PASSPHRASE_LENGTH: Final = 12
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,8 @@ def save_plaid_keys(
 ) -> None:
     """Store the keys as typed (surrounding spaces from a paste removed)."""
     ident = _ident(identity)
+    note_typed_secret(client_id.strip())
+    note_typed_secret(secret.strip())
     client_id, secret = client_id.strip(), secret.strip()
     if not client_id or not secret:
         raise ValueError("both the Plaid client ID and the secret are needed")
@@ -113,14 +120,28 @@ def delete_access_token(
     return store.delete(_ident(identity).cred_item(item_id))
 
 
+# --- Secrets typed by the user -----------------------------------------------------------
+
+
+def note_typed_secret(value: str | None) -> None:
+    """Register a secret with the log scrubber the moment the user types it, before it
+    is validated, stored or used: a passphrase entered in the restore dialog or the
+    first-run wizard, or Plaid keys pasted into the wizard. Lanes E and F call this
+    from their input handlers."""
+    default_scrubber().register(value)
+
+
 # --- Backup passphrase ------------------------------------------------------------------
 
 
 def save_backup_passphrase(
     store: SecretStore, passphrase: str, identity: branding.Identity | None = None
 ) -> None:
-    if not passphrase:
-        raise ValueError("the backup passphrase can't be empty")
+    note_typed_secret(passphrase)
+    if len(passphrase) < MIN_BACKUP_PASSPHRASE_LENGTH:
+        raise ValueError(
+            f"the backup passphrase needs at least {MIN_BACKUP_PASSPHRASE_LENGTH} characters"
+        )
     store.set(_ident(identity).cred_backup_passphrase, passphrase)
 
 

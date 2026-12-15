@@ -131,8 +131,9 @@ def test_targets_outside_the_namespace_are_refused(
     store: WinCredStore, cred: FakeWin32Cred, target: str
 ) -> None:
     for call in (lambda: store.get(target), lambda: store.delete(target)):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError) as info:
             call()
+        assert target == "" or target not in str(info.value)
     with pytest.raises(ValueError):
         store.set(target, SECRET)
     assert cred.calls == []  # nothing reached the credential API

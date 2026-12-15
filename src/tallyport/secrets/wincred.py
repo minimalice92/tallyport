@@ -171,7 +171,9 @@ class WinCredStore:
             or not target.startswith(self._prefix)
             or len(target) == len(self._prefix)
         ):
-            raise ValueError(f"target outside this app's credential namespace: {target!r}")
+            # The target is not echoed: a caller passing a value by mistake must not
+            # see it in an exception message or a log.
+            raise ValueError("target outside this app's credential namespace")
 
     def get(self, target: str) -> str | None:
         self._check_target(target)
