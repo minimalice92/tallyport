@@ -112,7 +112,7 @@ class Link:
         self.svc.link_calls.append((mode, item_id))
         open_browser("http://127.0.0.1:1/x/link.html")
         out = self.svc.link_outcome
-        if isinstance(out, ProviderError):
+        if isinstance(out, Exception):
             raise out
         return out
 
@@ -140,6 +140,7 @@ class Services:
         self.cancel_mid_run = False
         self.saved_timings: list[tuple[str, str, int, int]] = []
         self.link_calls: list[tuple[LinkMode, str | None]] = []
+        self.link_runs: list[int] = []
         self.link_outcome: LinkOutcome | ProviderError = LinkOutcome(LinkMode.NEW, "item-new")
         self.remaining: int | None = 5
         self.applied: list[Any] = []
@@ -220,7 +221,9 @@ class Services:
     def bank_statuses(self) -> list[BankStatus]:
         return [BankStatus("item-a", "Example Bank", "ok")]
 
-    def link_session(self) -> Link:
+    def link_session(self, run_id: int) -> Link:
+        assert self.runs[run_id][2] == "running"  # begun by the worker first
+        self.link_runs.append(run_id)
         return Link(self)
 
     def connections_remaining(self) -> int | None:
@@ -712,3 +715,40 @@ def test_import_upstream_missing_files_are_usage_errors(h: Harness) -> None:
     assert h.run(*args) == ExitCode.USAGE
     assert not any(c.startswith("import:") for c in h.svc.calls)
     assert h.run("import-upstream", "--ini", "x") == ExitCode.USAGE
+
+
+def test_link_commands_own_their_run(h: Harness) -> None:
+    assert h.run("link") == ExitCode.OK
+    assert h.svc.link_runs == [1]
+    assert h.svc.runs[1] == ["link", False, "ok", None]
+    assert h.status()["run_id"] == 1
+
+    h.svc.link_outcome = LinkOutcome(LinkMode.RELOGIN, None, exit_status="requires_credentials")
+    assert h.run("relogin", "--item", "item-a") == ExitCode.LINK_ABANDONED
+    assert h.svc.runs[2] == ["link", False, "cancelled", "requires_credentials"]
+    assert h.status()["run_id"] == 2
+
+    h.svc.link_outcome = LinkOutcome(
+        LinkMode.UPDATE_ACCOUNTS, None, error_code="INTERNAL_SERVER_ERROR"
+    )
+    assert h.run("update-accounts", "--item", "item-a") == ExitCode.LINK_ABANDONED
+    assert h.svc.runs[3][2:] == ["failed", "INTERNAL_SERVER_ERROR"]
+
+    h.svc.link_outcome = ProviderError("/link/token/get", "LINK_EXPIRED")
+    assert h.run("replace", "--old-item", "item-a") == ExitCode.LINK_ABANDONED
+    assert h.svc.runs[4][2:] == ["cancelled", "LINK_EXPIRED"]
+
+    h.svc.link_outcome = ProviderError("/link/token/create", "INVALID_API_KEYS")
+    assert h.run("link") == ExitCode.INTERNAL
+    assert h.svc.runs[5][2:] == ["failed", "INVALID_API_KEYS"]
+
+    h.svc.link_outcome = RuntimeError("crash")  # type: ignore[assignment]
+    assert h.run("link") == ExitCode.INTERNAL
+    assert h.svc.runs[6][2:] == ["failed", "internal error"]
+    assert all(r[2] != "running" for r in h.svc.runs.values())  # every run finished
+
+
+def test_budget_refusal_begins_no_run(h: Harness) -> None:
+    h.svc.remaining = 0
+    assert h.run("link") == ExitCode.BUDGET_EXHAUSTED
+    assert h.svc.runs == {}
