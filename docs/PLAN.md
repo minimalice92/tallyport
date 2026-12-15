@@ -447,7 +447,7 @@ A run takes about as long as its slowest bank, not the sum of all banks, and the
 | Bank refresh | Sync now only, if the user ticks it | Slow (up to 30 s or more) and rate-limited |
 
 6. **Timeouts sized per call.** 10 s to connect; 30 s to read for normal calls; 60 s for the bank refresh.
-7. **Measure the fixed cost.** A packed one-file .exe unpacks itself on every launch. M0 measures the worker's start-up time; if it adds more than 3 seconds a run, the tray runs Sync now through a worker it keeps warm while the window is open, and scheduled runs keep the one-file worker.
+7. **Measure the fixed cost.** *M0 result: a one-file build that imports plaid, httpx, sqlcipher3 and win32cred takes 1.3 to 1.8 s per launch (0.36 s from source), under the threshold, so scheduled runs and Sync now both use the one-file worker.* A packed one-file .exe unpacks itself on every launch. M0 measures the worker's start-up time; if it adds more than 3 seconds a run, the tray runs Sync now through a worker it keeps warm while the window is open, and scheduled runs keep the one-file worker.
 
 ### How progress stays accurate
 
@@ -895,6 +895,7 @@ All handling keys on `error_code`, never the HTTP status, and every response goe
 ### Storage and secrets
 
 - Use the `sqlcipher3-wheels` package: it publishes Windows wheels, while the official `sqlcipher3-binary` publishes Linux wheels only. It is a single-maintainer fork, which is why storage sits behind an interface.
+- M0 spike: `PRAGMA cipher_version` is `4.12.0 community`, with OpenSSL 3.6.0 and SQLite 3.51.1. Raw-key open, WAL, STRICT, wrong-key rejection, `rekey` and `ATTACH ... KEY` plus `sqlcipher_export()` all work, both from source and packed one-file. On a wrong key, SQLCipher writes its own error log (UTF-16) to the native stderr. Run `PRAGMA cipher_log_level = NONE` on every connection, or point `PRAGMA cipher_log` at the app's log file.
 - The database key is random, so open with a raw key (`PRAGMA key = "x'<64 hex>'"`) as the first statement; this skips SQLCipher's slow passphrase derivation. Rotation uses `PRAGMA rekey`; backups use `ATTACH ... KEY` plus `sqlcipher_export()` with the backup passphrase.
 - Turn on WAL and a 5-second busy timeout so the tray's user-data writes and the worker's sync never fail on a lock.
 - Secrets: call the Windows credential API directly through `pywin32` (`win32cred.CredWrite`/`CredRead`/`CredDelete`, `CRED_TYPE_GENERIC`, `CRED_PERSIST_LOCAL_MACHINE`) rather than `keyring`, so target names are exact and identical for the app and the installer: `<app-id>/client-id`, `<app-id>/secret/<environment>`, `<app-id>/item/<item_id>`, `<app-id>/db-key`, `<app-id>/backup-passphrase`. Here \<app-id> is the branding module's stable app ID; a Hosted provider later adds its own \<app-id>/hosted/ namespace. A credential holds at most 2560 bytes, ample for every value here.
@@ -941,9 +942,13 @@ Resolved for 64-bit Windows and Python 3.14 on 2026-12-15; the lock file with ha
 
 - **Python 3.14, not 3.12.** Python 3.12 now gets only source-only security releases with no Windows installers. Python 3.14 gets binary bugfix releases until October 2027, and every native dependency above publishes 3.14 wheels for x64 and ARM64. Move to 3.15 once sqlcipher3-wheels publishes 3.15 wheels, as a planned upgrade pull request with the full suite.
 - **plaid-python 48 is a new SDK.** Version 48.0 (December 2026) regrouped endpoints by product, takes keyword arguments, raises typed errors and uses httpx, and keeps the previous SDK as `plaid.legacy`. Build on the new SDK from the start and port upstream's calls rather than importing the legacy module. Its client defaults to the Production environment and to no timeout, so the Direct provider always passes the environment and its own `httpx.Client` (timeouts and pool limits from Sync performance), and a test fails if a client is created without both.
+- **Exact amounts with the new SDK (M0).** Its response models parse every amount as `float`, so the Direct provider never reads amounts from them. Pass the provider's `httpx.Client` an `event_hooks={"response": [hook]}` that calls `response.read()` and keeps `response.text` (thread-local, since banks sync in parallel). Store that text as `plaid_json` and parse it with `json.loads(text, parse_float=Decimal)`. `with_raw_response` exposes the same text, but `/investments/transactions/get` returns a `SyncPager` that hides it, so the hook is the one path for every endpoint. Errors raise `plaid.core.api_error.ApiError` subclasses whose `body` is a model carrying `error_code` and `request_id`. The SDK also falls back to the `PLAID_CLIENT_ID` and `PLAID_SECRET` environment variables and defaults to `max_retries=0`. The provider passes keys explicitly and owns retries.
+- **Link token (M0).** `institution_id` on `/link/token/create` answered `INVALID_INSTITUTION` in Sandbox with this product set, so the user picks the bank in Link's own search.
+- **Sandbox Items (M0).** `/item/get` omits `consented_products` for Items made with `/sandbox/public_token/create`, so tests must not gate a product on it. `user_transactions_dynamic` gives about 390 transactions with no holdings. `user_good` gives holdings and investment transactions; recordings of both are in `tests/fixtures/recorded/`.
+- **Upstream error handling (M0).** plaid-sync classifies errors by `ApiException.reason`, which the old SDK filled with the HTTP reason phrase. `ITEM_LOGIN_REQUIRED` therefore never reached its re-login path. This is a D9 fix to offer upstream; Tallyport keys on `error_code` (rule 18).
 - **License allowlist.** MIT, BSD-2/3-Clause, Apache-2.0, PSF-2.0, ISC, zlib, MIT-CMU, 0BSD, CC0-1.0, MPL-2.0 (unmodified) and LGPL-2.0+ with the wxWindows exception. Anything else needs the owner's approval; GPL and AGPL code never ships. CI checks the frozen build environment against the list.
-- **Notices.** `THIRD-PARTY-NOTICES.txt` is generated with pip-licenses from the frozen build environment, plus hand-kept entries for what pip can't see: CPython's bundled libraries, SQLCipher and OpenSSL inside sqlcipher3-wheels, wxWidgets, and the Inno Setup acknowledgement. It ships beside the executables, on the installer's license page and in Help → About.
-- **Category names.** Don't commit or bundle Plaid's category taxonomy CSV unless its terms allow redistribution (checked in M0). Display names come from the category codes themselves, which arrive with every transaction.
+- **Notices.** `THIRD-PARTY-NOTICES.txt` is generated by `tools/licenses.py`. It takes license names from pip-licenses and license texts from each wheel's metadata, because pip-licenses 6.0.2 crashes on wheels with no license file, such as nulltype. It covers the locked runtime set (numpy excluded, since builds leave it out), plus hand-kept entries in `tools/notices/` for what pip can't see: CPython's bundled libraries, SQLCipher and OpenSSL inside sqlcipher3-wheels, wxWidgets, and the Inno Setup acknowledgement. It ships beside the executables, on the installer's license page and in Help → About.
+- **Category names.** Don't commit or bundle Plaid's category taxonomy CSV unless its terms allow redistribution (checked in M0). Display names come from the category codes themselves, which arrive with every transaction. *M0 result: the CSV carries no license or terms, and Plaid's published terms grant no redistribution right, so it is neither committed nor bundled. `category_taxonomy` is built from the category codes.*
 - **Watch list.** sqlcipher3-wheels has one maintainer, and its last release was January 2026. Its OpenSSL is used only for encryption at rest, never for network traffic. The monthly dependency job checks its release feed, and storage stays behind its interface (Risks).
 
 ### Sources
@@ -966,15 +971,15 @@ M11 AI access is part of 1.0 and runs in lane I alongside M1 to M8, so it does n
 
 **M0 Foundation (S)**
 
-- [ ] Fork as tallyport (D8, D13)
-- [ ] Python 3.14 project layout; dependencies locked with hashes (pip-tools) and checked against the license allowlist; THIRD-PARTY-NOTICES generator
-- [ ] Repository files and settings: LICENSE, NOTICE, THIRD-PARTY-NOTICES, TRADEMARKS, CONTRIBUTING, CODE\_OF\_CONDUCT, SECURITY, PRIVACY, .github templates and CODEOWNERS; branch protection with required CI, a DCO check, secret scanning with push protection, private vulnerability reporting, least-privilege workflows, no secrets for fork pull requests; docs/decisions back-filled with D1 to D13
-- [ ] Spikes on the dependency list: the new plaid-python SDK creates and syncs a Sandbox Item with an explicit environment and its own httpx client; wxPython runs and packages without numpy; record SQLCipher's PRAGMA cipher\_version; check whether Plaid's taxonomy CSV may be redistributed
-- [ ] LICENSE (Apache-2.0, D12) and NOTICE committed first; the app ID is tallyport (D13)
-- [ ] CI on GitHub Actions (Windows runner): ruff, strict mypy on core packages, tests with an 85% coverage floor, the build-failing checks from Extending without debt, a weekly Sandbox drift job, monthly dependency update pull requests
-- [ ] Spike: SQLCipher bindings build and package on Windows
+- [x] Fork as tallyport (D8, D13)
+- [x] Python 3.14 project layout; dependencies locked with hashes (pip-tools) and checked against the license allowlist; THIRD-PARTY-NOTICES generator
+- [x] Repository files and settings: LICENSE, NOTICE, THIRD-PARTY-NOTICES, TRADEMARKS, CONTRIBUTING, CODE\_OF\_CONDUCT, SECURITY, PRIVACY, .github templates and CODEOWNERS; branch protection with required CI, a DCO check, secret scanning with push protection, private vulnerability reporting, least-privilege workflows, no secrets for fork pull requests; docs/decisions back-filled with D1 to D13
+- [x] Spikes on the dependency list: the new plaid-python SDK creates and syncs a Sandbox Item with an explicit environment and its own httpx client; wxPython runs and packages without numpy; record SQLCipher's PRAGMA cipher\_version; check whether Plaid's taxonomy CSV may be redistributed
+- [x] LICENSE (Apache-2.0, D12) and NOTICE committed first; the app ID is tallyport (D13)
+- [x] CI on GitHub Actions (Windows runner): ruff, strict mypy on core packages, tests with an 85% coverage floor, the build-failing checks from Extending without debt, a weekly Sandbox drift job, monthly dependency update pull requests
+- [x] Spike: SQLCipher bindings build and package on Windows
 - [ ] Spike: an OAuth bank links in Sandbox from the 127.0.0.1 Link page with no redirect\_uri (the bank login opens in a pop-up). Then, with the Trial keys entered by the owner, Link opens on a real OAuth bank, reaches its login screen and is cancelled there, which creates no Item
-- [ ] Confirm /transactions/recurring/get answers on a Sandbox Item. Baseline tests that capture upstream sync behaviour before changes; a CI check that fails if anything under docs/private, a database, a backup or a diagnostics zip is tracked
+- [x] Confirm /transactions/recurring/get answers on a Sandbox Item. Baseline tests that capture upstream sync behaviour before changes; a CI check that fails if anything under docs/private, a database, a backup or a diagnostics zip is tracked
 
 **M1 Data layer (L)**
 
