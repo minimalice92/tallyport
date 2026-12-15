@@ -72,8 +72,11 @@ def test_access_tokens() -> None:
 
 def test_backup_passphrase() -> None:
     store = MemorySecretStore()
-    with pytest.raises(ValueError):
-        keys.save_backup_passphrase(store, "", IDENT)
+    for short in ("", "x" * (keys.MIN_BACKUP_PASSPHRASE_LENGTH - 1)):
+        with pytest.raises(ValueError) as info:
+            keys.save_backup_passphrase(store, short, IDENT)
+        assert str(keys.MIN_BACKUP_PASSPHRASE_LENGTH) in str(info.value)
+    assert store.values == {}
     keys.save_backup_passphrase(store, "passphrase not real", IDENT)
     assert keys.load_backup_passphrase(store, IDENT) == "passphrase not real"
 
@@ -105,3 +108,18 @@ def test_cli_import_and_status(
     assert "/client-id: present" in out and "/db-key: absent" in out
     assert main(["status"], MemorySecretStore(unavailable=True)) == 0
     assert "unreadable" in capsys.readouterr().out
+
+
+def test_typed_secrets_are_registered_with_the_scrubber() -> None:
+    from tallyport.secrets.scrubber import REDACTED, scrub
+
+    keys.note_typed_secret("typed passphrase 0001 not real")
+    assert scrub("x typed passphrase 0001 not real y") == f"x {REDACTED} y"
+    with pytest.raises(ValueError):  # even a rejected passphrase is registered first
+        keys.save_backup_passphrase(MemorySecretStore(), "short 0002", IDENT)
+    assert "short 0002" not in scrub("short 0002")
+    keys.save_plaid_keys(
+        MemorySecretStore(), Environment.SANDBOX, " typed-client-0003 ", "typed-secret-0003", IDENT
+    )
+    assert "typed-client-0003" not in scrub("typed-client-0003 typed-secret-0003")
+    assert "typed-secret-0003" not in scrub("typed-client-0003 typed-secret-0003")
