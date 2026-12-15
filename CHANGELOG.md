@@ -4,6 +4,14 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Contracts (frozen, contract version 1)
+
+- **Migration 1:** 26 STRICT tables and 13 views (`v_accounts`, `v_transactions`, `v_pending`, `v_transaction_changes`, `v_spending`, `v_monthly_by_category`, `v_balances_latest`, `v_balances_history`, `v_card_due`, `v_loans`, `v_recurring`, `v_holdings_latest`, `v_status`). Every table, view and column has a catalog entry; `docs/schema.md` is generated from it. Money is integer minor units with currency and exponent, views give exact decimal text, accounts are identified by `account_key`, and Replace a connection gives one continuous history.
+- **Interfaces:** connection provider (with a Hosted stub and its OpenAPI description), product modules and the error table, storage, secrets, scheduler, mutex, notifications, power events, sync engine, progress, link sessions, reader, backup, export, update check and the settings registry; the branding module and exact-money helpers.
+- **Worker:** commands, exit codes, `status --json`, the `progress.json` schema and the cancel request, each with a format version.
+- **Fixture database:** a deterministic encrypted database with Sandbox-style data (three banks, USD and CAD, two groups, a replaced connection, pending and removed transactions, transfers, recurring streams with history, liabilities and holdings), plus fakes for every interface.
+- **CI checks now active:** no schema statement outside migrations, catalog coverage, settings registry consistency, generated docs up to date.
+
 ### M0 Foundation
 
 - **License:** Apache-2.0 for new code, with plaid-sync's MIT notice kept in NOTICE and on the files that came from it.

@@ -28,6 +28,9 @@ ignore = ["S101"]
 "tests/**" = ["S"]
 "spikes/**" = ["S608"]
 "tools/**" = ["S603", "S607"]  # fixed git and pip-licenses commands
+# Migrations: SQL text is built from constants only, and long SQL lines read better whole.
+"src/tallyport/storage/migrations/m*.py" = ["E501", "S608"]
+"src/tallyport/testing/**" = ["S311"]  # synthetic data, not cryptography
 
 [tool.mypy]
 python_version = "3.14"

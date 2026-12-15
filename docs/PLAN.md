@@ -565,7 +565,7 @@ Three layers in one SQLCipher database: Plaid's raw JSON (never lost), normalize
 | Table | Key columns | Notes |
 | --- | --- | --- |
 | items | item\_id PK, institution, provider, plaid\_env, replaced\_by\_item\_id, archived\_at, status, error\_code, consent\_expires, cursor, transactions\_update\_status, product\_status (per product: active, not ready, not applicable) | One row per bank login |
-| accounts | account\_id PK, account\_key (stable; what views use, F38), item\_id FK, name, nickname, account\_group, mask, type, subtype, included, closed\_at | Nickname, group and included are user-editable; an account Plaid stops returning gets closed\_at instead of being dropped |
+| accounts | account\_id PK, account\_key (stable; what views use, F38), item\_id FK, name, nickname, account\_group, mask, type, subtype, included, closed\_at | Nickname, group and included are user-editable and live in `account_keys` (user data, keyed by account\_key, so they survive Replace); an account Plaid stops returning gets closed\_at instead of being dropped |
 | transactions | transaction\_id PK, account\_id FK, date, datetime, authorized\_date, authorized\_datetime, amount\_minor, iso\_currency\_code, unofficial\_currency\_code, merchant, merchant\_entity\_id, name, pending, pending\_transaction\_id, category\_primary, category\_detailed, category\_confidence, category\_taxonomy\_version, counterparty\_name, counterparty\_entity\_id, channel, removed\_at, plaid\_json | Indexed on date, account, category |
 | balances | account\_id FK, as\_of\_date, fetched\_at, current, available, credit\_limit, iso\_currency\_code | One row per account per day |
 | liabilities\_credit | account\_id FK, as\_of\_date, statement\_balance, minimum\_payment, due\_date, last\_payment\_amount, apr | Cards only |
@@ -596,6 +596,7 @@ The recurring rules, rule exceptions and bill matches from the forecast design b
 **Views (the public interface)**
 
 - `v_transactions`: posted transactions with account nickname, group and the user's category overrides applied and amounts in human sign (money out negative)
+- `v_pending`: pending transactions, provisional and never counted in spending (added in the contracts step)
 - `v_spending`: outflows only, excluding card payments and transfers within the same group; a transfer across groups (Personal to Family) counts as money out for one group and money in for the other
 - `v_monthly_by_category`: month, category, total, count
 - `v_balances_latest`: latest balance per account
