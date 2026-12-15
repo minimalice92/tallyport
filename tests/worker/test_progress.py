@@ -133,7 +133,7 @@ def test_bar_never_moves_backwards_and_reaches_100_only_at_finish() -> None:
     assert all(b["percent"] == 100.0 for b in last["banks"])  # type: ignore[attr-defined]
     for frame in rec.frames:
         for b in frame["banks"]:  # type: ignore[attr-defined]
-            assert set(b) == {"connection_id", "bank", "step", "percent", "state"}
+            assert set(b) == {"connection_id", "bank", "step", "percent", "state", "retry_in_s"}
     # Per-bank bars never move backwards either.
     for item in ("item-a", "item-b", "item-c"):
         seen = [
