@@ -141,7 +141,7 @@ REGISTRY: Final[tuple[Setting, ...]] = (
         str,
         "",
         Group.INTERNAL,
-        "ISO time and ETag of the last release check.",
+        "JSON: time and ETag of the last release check, and the newest release seen.",
         user_visible=False,
         exported=False,
     ),
