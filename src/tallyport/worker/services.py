@@ -16,6 +16,7 @@ the first frame). The engine is built for that run id and only commits banks.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -111,18 +112,31 @@ class WorkerServices(Protocol):
         ValueError for a table it doesn't know."""
         ...
 
-    def import_upstream(self, ini: Path, db: Path, *, secure_delete: bool) -> list[BankStatus]:
-        """One-time import from plaid-sync (F18): tokens to Credential Manager, data to
-        the database, each token checked with the provider's get_item. Returns one
-        line per imported connection. Raises ImportFailedError for an unusable INI or
-        database; with secure_delete, offers nothing interactive: it deletes the INI
-        and every .bkp file securely after a complete import."""
+    def import_upstream(self, ini: Path, db: Path, *, secure_delete: bool) -> UpstreamImport:
+        """One-time import from plaid-sync (F18), wired to lane A's
+        `storage.importer.run_import_command(ini, conn, store, provider.get_item,
+        table_maps, app_version=..., upstream_db=db, delete_leftovers=secure_delete)`:
+        tokens to Credential Manager, data to the database, each token checked with
+        the provider's get_item. Maps its ImportResult to UpstreamImport (banks from
+        item_ids with their health). Raises ImportFailedError for an unusable INI or
+        database."""
         ...
 
 
 class ServicesNotWired(RuntimeError):
     """The real services are wired at the integration gate; until then the packed
     worker has nothing to run against. Exits INTERNAL with this logged."""
+
+
+@dataclass
+class UpstreamImport:
+    """What import-upstream reports: the import's run, one line per connection, and
+    the importer's warnings (e.g. "not_deleted:<file name>" when a plain-text
+    leftover could not be deleted). Warnings are codes and file names, never values."""
+
+    run_id: int | None
+    banks: list[BankStatus] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 class DatabaseInUseError(RuntimeError):

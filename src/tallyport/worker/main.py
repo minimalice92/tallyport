@@ -118,6 +118,7 @@ class MessageKey:
     REBUILT = "worker.rebuilt"
     IMPORTED = "worker.imported"
     IMPORT_FAILED = "worker.import_failed"
+    IMPORTED_LEFTOVERS = "worker.imported_leftovers_not_deleted"
 
     @classmethod
     def all(cls) -> frozenset[str]:
@@ -517,7 +518,7 @@ class Worker:
 
         def run() -> Outcome:
             try:
-                banks = self.s.import_upstream(
+                result = self.s.import_upstream(
                     args.ini, args.db, secure_delete=bool(args.secure_delete)
                 )
             except ImportFailedError as ex:
@@ -525,10 +526,18 @@ class Worker:
                 return self._status(
                     Command.IMPORT_UPSTREAM, ExitCode.FAILED, message_key=MessageKey.IMPORT_FAILED
                 )
-            log.info("imported %d connections from plaid-sync", len(banks))
-            code = ExitCode.NEEDS_USER if any(b.health != "ok" for b in banks) else ExitCode.OK
+            for warning in result.warnings:
+                log.warning("upstream import: %s", warning)
+            log.info("imported %d connections from plaid-sync", len(result.banks))
+            needs_user = any(b.health != "ok" for b in result.banks)
+            leftovers = any(w.startswith("not_deleted:") for w in result.warnings)
             return self._status(
-                Command.IMPORT_UPSTREAM, code, banks=banks, message_key=MessageKey.IMPORTED
+                Command.IMPORT_UPSTREAM,
+                ExitCode.NEEDS_USER if needs_user else ExitCode.OK,
+                run_id=result.run_id,
+                banks=result.banks,
+                # Plain-text plaid-sync files left behind are the more urgent message.
+                message_key=MessageKey.IMPORTED_LEFTOVERS if leftovers else MessageKey.IMPORTED,
             )
 
         return self._with_locks(Command.IMPORT_UPSTREAM, run)
