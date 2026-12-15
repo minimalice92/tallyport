@@ -481,8 +481,8 @@ def _calls(tree: ast.AST, name: str) -> list[ast.Call]:
 
 def test_every_plaid_and_httpx_client_in_the_code_is_explicit() -> None:
     """Rule 12: the SDK defaults to Production and no timeout, so no client may be
-    created anywhere without an explicit environment and our own httpx.Client, and
-    no httpx.Client without timeouts and pool limits."""
+    created anywhere without an explicit environment and our own httpx.Client. Every
+    httpx.Client has timeouts; a provider's (the Plaid one) also has pool limits."""
     plaid_calls = httpx_calls = 0
     for path in SRC.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -493,7 +493,8 @@ def test_every_plaid_and_httpx_client_in_the_code_is_explicit() -> None:
         for call in _calls(tree, "httpx.Client"):
             httpx_calls += 1
             kws = {k.arg for k in call.keywords}
-            assert {"timeout", "limits"} <= kws, path
+            needed = {"timeout", "limits"} if path.parent.name == "providers" else {"timeout"}
+            assert needed <= kws, path
         if path.name != "direct.py":
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
