@@ -15,7 +15,9 @@ process dies at any point:
 
 While a rotation is unfinished, `open_database` tries the new key and then the old
 one, so every reader keeps working; `finish_interrupted_rotation` (or the next
-rotation) settles the stored value on whichever key opens the file.
+rotation) settles the stored value on whichever key opens the file. A failed rekey
+is settled the same way, by trying the keys, because SQLCipher may have rewritten
+pages before it failed.
 
 Rotation needs the database to itself: the caller holds the sync mutex and has closed
 its own connections. Switching out of WAL fails while any other connection is open,
@@ -61,7 +63,8 @@ class DatabaseInUse(Exception):
 
 
 class RotationFailed(Exception):
-    """The new key did not take; the file and the store are back on the old key."""
+    """The rotation did not complete. The store holds the key that opens the file
+    (old or new, whichever does), or both keys if neither does (recovery screen)."""
 
 
 @dataclass(frozen=True)
@@ -203,23 +206,32 @@ def rotate_database_key(
         raise DatabaseKeyMissing("no database key is stored for this database")
     conn, old = _open_with(db, stored, read_only=False)
     new = generate_key()
+    rekey_failed = False
     try:
         _leave_wal(conn)
         store.set(ident.cred_db_key, encode_rotating(new, old))  # 1. both keys stored
         try:
             rekey(conn, new)  # 2. the file changes
         except DatabaseError:
-            store.set(ident.cred_db_key, encode_key(old))
-            raise RotationFailed("the database could not be re-encrypted") from None
-        conn.execute("PRAGMA journal_mode = WAL")
+            # SQLCipher may already have rewritten pages: keep both keys stored and
+            # let the file decide below, never assume the old key still opens it.
+            rekey_failed = True
+        else:
+            conn.execute("PRAGMA journal_mode = WAL")
     finally:
         conn.close()
-    try:  # 3. prove the new key opens it
-        open_encrypted(db, new).close()
-    except WrongKeyError:
-        # The file kept its old key: put the store back on it.
-        open_encrypted(db, old).close()
-        store.set(ident.cred_db_key, encode_key(old))
-        raise RotationFailed("the new database key did not take") from None
+    if not rekey_failed:
+        try:  # 3. prove the new key opens it
+            open_encrypted(db, new).close()
+        except WrongKeyError:
+            rekey_failed = True
+    if rekey_failed:
+        # Store only the key that opens the file (old or new); if neither does, the
+        # store keeps both and the recovery screen takes over.
+        try:
+            finish_interrupted_rotation(db, store, ident)
+        except WrongKeyError:
+            raise RotationFailed("neither database key opens the file") from None
+        raise RotationFailed("the database key could not be rotated")
     store.set(ident.cred_db_key, encode_key(new))  # 4. only the new key
     log.info("rotated the database key")
