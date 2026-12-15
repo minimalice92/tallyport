@@ -203,7 +203,13 @@ def main() -> int:
     del secret
 
     if not args.trial:
-        institution_id, inst_name = find_oauth_sandbox_bank(client)
+        try:
+            institution_id, inst_name = find_oauth_sandbox_bank(client)
+        except ApiError as ex:
+            code = getattr(ex.body, "error_code", None)
+            print(f"Plaid refused the Sandbox keys: {code}. If you changed PLAID_SECRET, open a")
+            print("new terminal window (or reload it from the user environment) and retry.")
+            return 2
         print(f"Sandbox OAuth bank: {inst_name} ({institution_id}); log in with the")
         print("pre-filled Sandbox credentials (user_good / pass_good) and approve.")
 
