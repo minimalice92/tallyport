@@ -49,6 +49,7 @@ from tallyport.worker.services import (
     ImportFailedError,
     KeyRotationError,
     ServicesNotWired,
+    UpstreamImport,
 )
 
 IDENT = branding.Identity(app_id="acme", display_name="Acme")
@@ -155,6 +156,7 @@ class Services:
         self.rebuilt: list[Sequence[str] | None] = []
         self.import_error: Exception | None = None
         self.imported: list[BankStatus] = [BankStatus("item-u", "Upstream Bank", "ok")]
+        self.import_warnings: list[str] = []
 
     def finish_interrupted_rotation(self) -> bool:
         self.calls.append("finish_rotation")
@@ -175,11 +177,11 @@ class Services:
         self.rebuilt.append(tables)
         return {"transactions": 12}
 
-    def import_upstream(self, ini: Path, db: Path, *, secure_delete: bool) -> list[BankStatus]:
+    def import_upstream(self, ini: Path, db: Path, *, secure_delete: bool) -> UpstreamImport:
         self.calls.append(f"import:{ini.name}:{db.name}:{secure_delete}")
         if self.import_error is not None:
             raise self.import_error
-        return list(self.imported)
+        return UpstreamImport(41, list(self.imported), list(self.import_warnings))
 
     def open(self) -> None:
         self.calls.append("open")
@@ -692,6 +694,11 @@ def test_import_upstream(h: Harness) -> None:
     assert "import:plaid.ini:transactions.db:True" in h.svc.calls
     st = h.status()
     assert st["banks"][0]["item_id"] == "item-u" and st["message_key"] == wm.MessageKey.IMPORTED
+    assert st["run_id"] == 41
+    h.svc.import_warnings = ["not_deleted:plaid.ini.bkp", "skipped_unknown_table"]
+    assert h.run(*args, "--secure-delete") == ExitCode.OK
+    assert h.status()["message_key"] == wm.MessageKey.IMPORTED_LEFTOVERS
+    h.svc.import_warnings = []
     h.svc.imported.append(BankStatus("item-v", "Other", "login_required", "ITEM_LOGIN_REQUIRED"))
     assert h.run(*args) == ExitCode.NEEDS_USER
     h.svc.import_error = ImportFailedError()
