@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
 from typing import Any, Protocol
 
 from tallyport.contracts.products import (
@@ -38,20 +37,6 @@ class Cancelled(Exception):  # a request, not an error
     """The user cancelled: the bank in flight is dropped, nothing of it committed."""
 
 
-@dataclass(frozen=True)
-class StreamSnapshot:
-    """What the database holds for a recurring stream (for new and changed flags)."""
-
-    average_amount_minor: int
-    last_amount_minor: int
-    frequency: str
-    status: str
-    is_active: int
-    predicted_next_date: str | None
-    first_seen_at: str
-    last_changed_at: str
-
-
 class Lookups(Protocol):
     """Facts a module needs that its own response doesn't carry. The sync engine
     implements this from the run's /accounts/get and the database."""
@@ -60,17 +45,12 @@ class Lookups(Protocol):
         """(code, is_unofficial) of an account's balances, if known."""
         ...
 
-    def previous_streams(self, item_id: str) -> Mapping[str, StreamSnapshot]: ...
-
 
 class NoLookups:
-    """Default: nothing known (every stream is new; currency from the response only)."""
+    """Default: nothing known (currency from the response only)."""
 
     def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None:
         return None
-
-    def previous_streams(self, item_id: str) -> Mapping[str, StreamSnapshot]:
-        return {}
 
 
 # Plaid serves US and Canadian institutions only; an amount that arrives with no
@@ -189,7 +169,6 @@ __all__ = [
     "Clock",
     "Lookups",
     "NoLookups",
-    "StreamSnapshot",
     "action_for",
     "base_ctx",
     "build_rows",
