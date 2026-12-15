@@ -1,4 +1,7 @@
 #!python
+# SPDX-License-Identifier: MIT
+# From plaid-sync (https://github.com/mbafford/plaid-sync), Copyright (c) 2023 Matthew Bafford,
+# under the MIT License (see NOTICE). Changes made in Tallyport are licensed under Apache-2.0.
 """
 Wraps a very simple webserver designed only for serving up the HTML to
 run the Plaid Link service and capture the response JSON from the Plaid Link

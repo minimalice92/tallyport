@@ -1,4 +1,7 @@
 #!python3
+# SPDX-License-Identifier: MIT
+# From plaid-sync (https://github.com/mbafford/plaid-sync), Copyright (c) 2023 Matthew Bafford,
+# under the MIT License (see NOTICE). Changes made in Tallyport are licensed under Apache-2.0.
 
 import sqlite3
 import json

@@ -1,0 +1,7 @@
+# Changes here need the project owner's review.
+* @minimalice92
+/.github/ @minimalice92
+/installer/ @minimalice92
+/src/tallyport/secrets/ @minimalice92
+/src/tallyport/providers/ @minimalice92
+/requirements/ @minimalice92

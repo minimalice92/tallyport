@@ -1,0 +1,7 @@
+# Shipped inside the executables. Pinned exactly; versions and licenses are in
+# docs/PLAN.md (Dependencies and licenses). Lock: requirements/runtime.txt.
+plaid-python==48.2.0
+httpx==0.29.0
+sqlcipher3-wheels==0.5.7
+wxPython==4.3.2
+pywin32==312

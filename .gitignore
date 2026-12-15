@@ -10,3 +10,10 @@ docs/private/
 backups/
 diagnostics-*.zip
 .env
+
+# Office lock files and local build output
+~$*
+build/
+dist/
+*.spec
+.coverage

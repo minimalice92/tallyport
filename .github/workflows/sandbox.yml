@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Live Plaid Sandbox suite and response-drift check: weekly, and on demand.
+# Never runs for pull requests, so fork code never sees the Sandbox keys.
+name: Sandbox
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sandbox:
+    if: github.event.repository.fork == false
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+          architecture: x64
+
+      - name: Install locked dependencies (hashes required)
+        run: python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
+
+      - name: Live Sandbox tests and drift check
+        env:
+          PLAID_CLIENT_ID: ${{ secrets.PLAID_CLIENT_ID }}
+          PLAID_SECRET: ${{ secrets.PLAID_SECRET }}
+        run: python -m pytest -m sandbox -v

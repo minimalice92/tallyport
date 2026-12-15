@@ -1,0 +1,175 @@
+{
+ "accounts": [
+  {
+   "account_id": "K7exn7g5xZH1NWnj15dBFEyyzEaPevh68gppx",
+   "apy": null,
+   "balances": {
+    "available": 442,
+    "current": 500,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "margin_loan_amount": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "1000",
+   "name": "Checking",
+   "official_name": "Plaid checking",
+   "subtype": "checking",
+   "type": "depository"
+  },
+  {
+   "account_id": "rMLBJMbdB9C7PmqE735xuXbbMXP79LFywLJJv",
+   "apy": null,
+   "balances": {
+    "available": 11283.01,
+    "current": 500,
+    "iso_currency_code": "USD",
+    "limit": 11800,
+    "margin_loan_amount": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "2000",
+   "name": "Credit card",
+   "official_name": "Plaid credit card",
+   "subtype": "credit card",
+   "type": "credit"
+  },
+  {
+   "account_id": "zW4jmW3Qj9FXJLobXkAWSKeemKPgdNfEaDNNv",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 500,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "margin_loan_amount": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "3000",
+   "name": "Mortgage loan",
+   "official_name": "Plaid mortgage",
+   "subtype": "mortgage",
+   "type": "loan"
+  },
+  {
+   "account_id": "voraqoKPaAi7JkD174qVuPbbNPz1GeCoxa66j",
+   "apy": null,
+   "balances": {
+    "available": 25000,
+    "current": 25000,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "margin_loan_amount": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "4000",
+   "name": "Student loan",
+   "official_name": "Plaid student",
+   "subtype": "student",
+   "type": "loan"
+  },
+  {
+   "account_id": "Rpe78pb57osr4aGKr5DRiP55qPEypgCzj7pp9",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 500,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "margin_loan_amount": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "5000",
+   "name": "Auto loan",
+   "official_name": "Plaid auto",
+   "subtype": "auto",
+   "type": "loan"
+  },
+  {
+   "account_id": "6GwAgGK8Adf89ryb834dCKbbRKDaLZfrJjDDl",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 500,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "margin_loan_amount": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "6000",
+   "name": "Consumer loan",
+   "official_name": "Plaid consumer",
+   "subtype": "consumer",
+   "type": "loan"
+  },
+  {
+   "account_id": "XANL8Ak5LBfmJnKAmlwpi166X1Pmeph5gpKK6",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 500,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "margin_loan_amount": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "7000",
+   "name": "Line of credit loan",
+   "official_name": "Plaid line of credit",
+   "subtype": "line of credit",
+   "type": "loan"
+  }
+ ],
+ "holdings": [],
+ "item": {
+  "available_products": [
+   "assets",
+   "auth",
+   "balance",
+   "cashflow_report",
+   "cra_base_report",
+   "cra_home_lending_voa",
+   "cra_income_complete",
+   "cra_income_insights",
+   "cra_monitoring",
+   "identity",
+   "identity_match",
+   "income_verification",
+   "investments_auth",
+   "liabilities_report",
+   "protect_linked_bank",
+   "protect_transactions",
+   "signal",
+   "statements",
+   "transactions_refresh",
+   "transfer"
+  ],
+  "billed_products": [
+   "investments",
+   "liabilities",
+   "recurring_transactions",
+   "transactions"
+  ],
+  "consent_expiration_time": null,
+  "error": null,
+  "institution_id": "ins_109508",
+  "institution_name": "First Platypus Bank",
+  "item_id": "zW4jmW3Qj9FXJLobXkAWSKeeZZlWKDfEMAGxW",
+  "products": [
+   "investments",
+   "liabilities",
+   "transactions"
+  ],
+  "update_type": "background",
+  "webhook": ""
+ },
+ "request_id": "2effff9433d7ac7",
+ "securities": []
+}

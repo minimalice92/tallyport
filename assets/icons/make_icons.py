@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Generate Tallyport icons: app .ico, tray state .icos, installer images, sources, preview sheet.
 
 Design: the "tally gate". A violet rounded square (#5B21B6) holding a white arch,
