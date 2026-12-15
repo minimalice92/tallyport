@@ -11,14 +11,14 @@ from typing import Any
 
 import pytest
 
-from tallyport.contracts.settings import BY_KEY, REGISTRY, SETTINGS_VERSION, Group, SettingsStore
-from tallyport.secrets.settings_store import (
+from tallyport.config.settings_store import (
     EXPORT_VERSION_KEY,
     VALIDATORS,
     DbSettingsStore,
     InvalidSetting,
     is_valid,
 )
+from tallyport.contracts.settings import BY_KEY, REGISTRY, SETTINGS_VERSION, Group, SettingsStore
 from tallyport.storage import migrations
 from tallyport.storage.cipher import open_plain_for_tests
 from tallyport.testing import fixture_db
