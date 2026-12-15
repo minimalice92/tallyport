@@ -1,0 +1,12 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Backlog
+
+Minor findings from scheduled reviews and other deferred items. Each names its source.
+
+## From R1 (contracts)
+
+Fixed in the contracts change: `v_status` health for an active connection with an error code; per-transaction and merchant overrides mixing codes; the stale `currencies` table reference in `money.py`; the fake provider rewriting response text; nickname and group missing from `v_spending` and `v_balances_history`; a fixture with no re-link overlap; architecture doc mismatches (status file, power events, lane B and D folders); no setting for the Plaid environment; "keys never entered" treated as "unreadable".
+
+Open:
+
+- `v_status.connections_used` counts connections with `plaid_env = 'production'`. The limit shown next to it comes from the provider (`Limits`); if a Hosted provider ever counts connections differently, add a provider-reported count beside this column (additive).

@@ -111,3 +111,38 @@ def test_encrypted_file_round_trip(tmp_path: Path) -> None:
     conn.close()
     with pytest.raises(WrongKeyError):
         open_encrypted(path, b"\x01" * 32)
+
+
+def test_relink_overlap_is_shown_once(db: Any) -> None:
+    import datetime as dt
+
+    cut = fixture_db.DEFAULT_TODAY - dt.timedelta(days=120)
+    start = (cut - dt.timedelta(days=fixture_db.OVERLAP_DAYS)).isoformat()
+    raw = one(
+        db,
+        "SELECT COUNT(*) FROM transactions WHERE account_id = 'acc_chk' AND date >= ? AND date < ?",
+        start,
+        cut.isoformat(),
+    )
+    shown = one(
+        db,
+        "SELECT COUNT(*) FROM v_transactions WHERE account_key = 'acct_checking01'"
+        " AND date >= ? AND date < ?",
+        start,
+        cut.isoformat(),
+    )
+    assert raw > 0
+    assert shown == raw
+
+
+def test_recurring_ignores_replaced_connections_and_keeps_history(db: Any) -> None:
+    assert one(db, "SELECT COUNT(*) FROM v_recurring WHERE merchant = 'StreamFlix'") == 1
+    assert one(db, "SELECT COUNT(*) FROM v_recurring_history WHERE merchant = 'StreamFlix'") == 2
+
+
+def test_status_markers_and_rates(db: Any) -> None:
+    names = {r[0] for r in db.execute("SELECT connection_name FROM v_status WHERE scope = 'bank'")}
+    assert "Family login" in names
+    assert one(db, "SELECT reason FROM v_resync_markers") == "replace"
+    assert one(db, "SELECT interest_rate_percent FROM v_loans") == "6.125"
+    assert one(db, "SELECT purchase_apr_percent FROM v_card_due") == "24.99"

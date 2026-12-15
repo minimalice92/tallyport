@@ -77,7 +77,9 @@ def test_scripted_errors_and_unscripted_calls() -> None:
 
 def test_link_token_update_mode_is_recorded() -> None:
     fake = fakes.FakeProvider({"/link/token/create": [{"link_token": "link-sandbox-1"}]})
-    tok = fake.create_link_token(provider.LinkRequest("x", "u", access_token="tok"))
+    tok = fake.create_link_token(
+        provider.LinkRequest.update("x", "u", "tok", account_selection=True)
+    )
     assert tok.link_token == "link-sandbox-1"
     assert fake.calls[-1].args["mode"] == "update"
 
@@ -147,3 +149,69 @@ def test_frozen_files_exist() -> None:
     root = Path(contracts.__file__).parent.parent
     for rel in contracts.FROZEN_FILES:
         assert (root / rel).is_file(), rel
+
+
+def test_link_request_shapes() -> None:
+    provider.LinkRequest.new("x", "u").check()
+    upd = provider.LinkRequest.update("x", "u", "tok", account_selection=False)
+    upd.check()
+    assert upd.products == ()
+    bad = [
+        provider.LinkRequest("x", "u", access_token="tok"),  # update mode with products
+        provider.LinkRequest("x", "u", days_requested=90),
+        provider.LinkRequest("x", "u", products=("transactions", "auth")),
+    ]
+    for req in bad:
+        with pytest.raises(ValueError):
+            req.check()
+
+
+def test_poll_link_states() -> None:
+    fake = fakes.FakeProvider(
+        {
+            "/link/token/create": [{"link_token": "link-sandbox-1"}],
+            "/link/token/get": [{}, {"public_token": "public-sandbox-1"}, {"abandoned": True}],
+            "/item/public_token/exchange": [{"access_token": "a", "item_id": "i"}],
+        }
+    )
+    tok = fake.create_link_token(provider.LinkRequest.new("x", "u"))
+    assert fake.poll_link(tok) is None
+    exchange = fake.poll_link(tok)
+    assert exchange is not None
+    assert exchange.item_id == "i"
+    with pytest.raises(provider.ProviderError):
+        fake.poll_link(tok)
+
+
+def test_recorded_text_is_kept_byte_for_byte() -> None:
+    folder = RECORDED / "user_good"
+    fake = fakes.FakeProvider.from_recorded(folder)
+    resp = fake.get_accounts("t")
+    assert resp.text == (folder / "04_accounts_get.json").read_text(encoding="utf-8")
+    assert "23631.9805" in fakes.dumps_exact({"v": Decimal("23631.9805")})
+
+
+def _numbers(value: object) -> list[Decimal]:
+    if isinstance(value, dict):
+        return [n for v in value.values() for n in _numbers(v)]
+    if isinstance(value, list):
+        return [n for v in value for n in _numbers(v)]
+    return [value] if isinstance(value, Decimal) else []
+
+
+def test_every_recorded_amount_converts_exactly_or_rounds_half_even() -> None:
+    import json
+
+    from tallyport.money import from_minor, plaid_to_minor
+
+    seen_sub_cent = False
+    for path in RECORDED.glob("*/*.json"):
+        data = json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal)
+        for n in _numbers(data):
+            minor = plaid_to_minor(n, 2)
+            assert abs(from_minor(minor, 2) - n) <= Decimal("0.005"), (path.name, n)
+            seen_sub_cent |= n != n.quantize(Decimal("0.01"))
+    assert seen_sub_cent  # Sandbox does send sub-cent values (R1 C1)
+    assert plaid_to_minor(Decimal("0.125"), 2) == 12
+    assert plaid_to_minor(Decimal("0.135"), 2) == 14
+    assert plaid_to_minor("-23631.9805", 2) == -2363198

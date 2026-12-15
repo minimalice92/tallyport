@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import threading
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -21,9 +22,6 @@ from typing import Any
 
 from tallyport.contracts.platform import NotificationKind, Schedule, SecretUnavailable
 from tallyport.contracts.provider import (
-    LINK_ADDITIONAL_CONSENTED_PRODUCTS,
-    LINK_DAYS_REQUESTED,
-    LINK_PRODUCTS,
     PROVIDER_CONTRACT_VERSION,
     Capabilities,
     Environment,
@@ -38,7 +36,9 @@ from tallyport.contracts.provider import (
     SyncPageRequest,
 )
 
-Scripted = Mapping[str, Any] | ProviderError
+# A dict, the exact JSON text of a response (kept byte for byte as RawResponse.text),
+# or an error to raise.
+Scripted = Mapping[str, Any] | str | ProviderError
 
 # Recorded file stem -> endpoint
 RECORDED_ENDPOINTS = {
@@ -53,6 +53,20 @@ RECORDED_ENDPOINTS = {
     "investments_transactions_get": "/investments/transactions/get",
     "item_remove": "/item/remove",
 }
+
+
+_MARK = re.compile(r'"\\u0000D([-0-9.eE+]+)\\u0000"')
+
+
+def _decimal_marker(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return f"\x00D{value}\x00"
+    raise TypeError(type(value).__name__)
+
+
+def dumps_exact(data: Mapping[str, Any]) -> str:
+    """JSON text with Decimals written as their exact digits, as Plaid would send them."""
+    return _MARK.sub(r"\1", json.dumps(data, default=_decimal_marker))
 
 
 class BudgetExceeded(AssertionError):
@@ -100,7 +114,7 @@ class FakeProvider:
             stem = path.stem.split("_", 1)[1]
             fake.script(
                 RECORDED_ENDPOINTS[stem],
-                json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal),
+                path.read_text(encoding="utf-8"),
             )
         return fake
 
@@ -124,8 +138,12 @@ class FakeProvider:
                 raise ProviderError(endpoint, "FAKE_NOT_SCRIPTED", http_status=599)
         if isinstance(item, ProviderError):
             raise item
-        data = dict(item)
-        text = json.dumps(data, default=str)
+        if isinstance(item, str):
+            text = item
+            data = json.loads(text, parse_float=Decimal)
+        else:
+            data = dict(item)
+            text = dumps_exact(data)
         request_id = str(data.get("request_id") or f"fake-{len(self.calls)}")
         return RawResponse(endpoint, text, data, request_id, 200, 1)
 
@@ -142,9 +160,7 @@ class FakeProvider:
         )
 
     def create_link_token(self, request: LinkRequest) -> LinkToken:
-        assert request.products == LINK_PRODUCTS, "rule 7: products"
-        assert request.additional_consented_products == LINK_ADDITIONAL_CONSENTED_PRODUCTS
-        assert request.days_requested == LINK_DAYS_REQUESTED
+        request.check()  # rule 7 for new links; empty products in update mode
         assert not hasattr(request, "redirect_uri")
         self.link_requests.append(request)
         resp = self._next(
@@ -165,6 +181,16 @@ class FakeProvider:
         resp = self._next("/item/public_token/exchange", None)
         self._new_item()
         return Exchange(str(resp.data["access_token"]), str(resp.data["item_id"]), resp)
+
+    def poll_link(self, token: LinkToken) -> Exchange | None:
+        """Script "/link/token/get" with {} for "not yet", or with a body holding
+        public_token to finish (then "/item/public_token/exchange" is used)."""
+        resp = self._next("/link/token/get", None)
+        if resp.data.get("abandoned"):
+            raise ProviderError("/link/token/get", "LINK_ABANDONED")
+        if not resp.data.get("public_token"):
+            return None
+        return self.exchange_public_token(str(resp.data["public_token"]))
 
     def get_item(self, access_token: str) -> RawResponse:
         return self._next("/item/get", access_token)
@@ -242,10 +268,6 @@ class MemorySecretStore:
     def delete(self, target: str) -> bool:
         self._check()
         return self.values.pop(target, None) is not None
-
-    def targets(self, prefix: str) -> list[str]:
-        self._check()
-        return sorted(k for k in self.values if k.startswith(prefix))
 
 
 class FakeScheduler:
@@ -340,17 +362,17 @@ class RecordingProgress:
     def plan(self, steps: Sequence[tuple[str, str, int]]) -> None:
         self.events.append(("plan", (tuple(steps),)))
 
-    def step_started(self, bank: str, step: str) -> None:
-        self.events.append(("started", (bank, step)))
+    def step_started(self, item_id: str, step: str) -> None:
+        self.events.append(("started", (item_id, step)))
 
-    def step_progress(self, bank: str, step: str, pages_done: int, has_more: bool) -> None:
-        self.events.append(("progress", (bank, step, pages_done, has_more)))
+    def step_progress(self, item_id: str, step: str, pages_done: int, has_more: bool) -> None:
+        self.events.append(("progress", (item_id, step, pages_done, has_more)))
 
-    def step_finished(self, bank: str, step: str, duration_ms: int) -> None:
-        self.events.append(("finished", (bank, step, duration_ms)))
+    def step_finished(self, item_id: str, step: str, duration_ms: int) -> None:
+        self.events.append(("finished", (item_id, step, duration_ms)))
 
-    def waiting(self, bank: str, reason_key: str, retry_in_s: int) -> None:
-        self.events.append(("waiting", (bank, reason_key, retry_in_s)))
+    def waiting(self, item_id: str, reason_key: str, retry_in_s: int) -> None:
+        self.events.append(("waiting", (item_id, reason_key, retry_in_s)))
 
     def committed(self) -> None:
         self.events.append(("committed", ()))

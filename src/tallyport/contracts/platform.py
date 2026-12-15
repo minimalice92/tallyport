@@ -22,13 +22,19 @@ CREDENTIAL_MAX_BYTES = 2560
 
 class SecretUnavailable(Exception):
     """A credential exists but can't be read (e.g. DPAPI after an admin password
-    reset), or is missing where one is required. Leads to the recovery screen (F31).
+    reset). Leads to the recovery screen (F31). A credential that was never written is
+    not this error: `get` returns None, and the caller asks for it (e.g. the wizard's
+    Plaid keys page).
     The message never contains the value."""
 
 
 @runtime_checkable
 class SecretStore(Protocol):
-    """Targets come from branding.Identity (cred_* names); values never logged."""
+    """Targets come from branding.Identity (cred_* names); values never logged.
+
+    There is no listing: Credential Manager can't be listed by prefix reliably, so
+    backups enumerate items.item_id and read each Identity.cred_item(id) by name.
+    """
 
     def get(self, target: str) -> str | None:
         """None if absent; SecretUnavailable if present but unreadable."""
@@ -36,9 +42,6 @@ class SecretStore(Protocol):
 
     def set(self, target: str, value: str) -> None: ...
     def delete(self, target: str) -> bool: ...
-    def targets(self, prefix: str) -> list[str]:
-        """Target names (never values) starting with prefix; backups use it for tokens."""
-        ...
 
 
 @dataclass(frozen=True)

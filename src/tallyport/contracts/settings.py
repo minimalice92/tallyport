@@ -19,6 +19,7 @@ SETTINGS_VERSION: Final = 1
 
 
 class Group(StrEnum):
+    PLAID = "plaid"
     SCHEDULE = "schedule"
     STARTUP = "startup"
     NOTIFICATIONS = "notify"
@@ -45,6 +46,15 @@ class Setting:
 
 
 REGISTRY: Final[tuple[Setting, ...]] = (
+    Setting(
+        "plaid.environment",
+        str,
+        "sandbox",
+        Group.PLAID,
+        "Plaid environment the Direct provider uses: sandbox or production. Production "
+        "is set only when the owner enters Production keys (M9).",
+        exported=False,
+    ),
     Setting(
         "schedule.times",
         list,

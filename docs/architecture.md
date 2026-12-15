@@ -9,13 +9,14 @@ pieces fit and where each one lives.
 | Process | Build | Does |
 | --- | --- | --- |
 | Tray app | windowed | Shows status, the Properties-style window and the progress bar. Writes only user data (nicknames, groups, inclusion, category overrides) and settings. Asks the worker for everything else. |
-| Worker | windowed; Task Scheduler runs it | **The only door to Plaid** (rule 5). Commands `sync`, `link`, `relogin`, `update-accounts`, `replace`, `remove`, `status`, `check-update` (`contracts/worker.py`). Writes Plaid data, `progress.json` and the sync log. |
+| Worker | windowed; Task Scheduler runs it | **The only door to Plaid** (rule 5). Commands `sync`, `link`, `relogin`, `update-accounts`, `replace`, `replace-apply`, `remove`, `status`, `check-update` (`contracts/worker.py`). Writes Plaid data, `progress.json` and the sync log. |
 | `tallyport-cli` | console | `query`, `describe` and the MCP server over stdio. Reads views only, through the reader. |
 
 The tray and the worker talk through files and exit codes, not sockets:
 
-- The tray starts `worker.exe <command>` with `DEVNULL` pipes and `CREATE_NO_WINDOW` (rule 19), then reads the exit code (`ExitCode`) and `status --json` (`WorkerStatus`).
-- The worker writes `progress.json` (`Progress`; only the keys in `PROGRESS_KEYS`, rule 20) by writing a temp file and renaming it over the old one.
+- The tray starts `worker.exe <command>` with `DEVNULL` pipes and `CREATE_NO_WINDOW` (rule 19), then reads the exit code (`ExitCode`) and the JSON the worker wrote to `--status-file` (`WorkerStatus`).
+- The worker writes `progress.json` (`Progress`; only the keys in `PROGRESS_KEYS`, rule 20) by writing a temp file and renaming it over the old one. Its `banks` list gives each bank's step and percent, keyed by connection (item_id).
+- Replace a connection (F38) has two phases: `replace` links again and returns suggested `account_matches`; the tray's assign-accounts dialog writes the confirmed matches to a file; `replace-apply` re-points the account keys and archives the old connection.
 - Cancel: the tray writes `cancel.request` (`CancelRequest`). The worker checks for it between pages and steps, then rolls back only the bank in flight.
 - One sync at a time: the named mutex `Identity.mutex_sync` plus the database lock.
 
@@ -25,7 +26,7 @@ One SQLCipher database (`storage/cipher.py` is the only module that imports SQLC
 
 1. **Raw:** every Plaid row keeps `plaid_json` and `plaid_api_version`, so `rebuild` can re-derive tables without calling Plaid.
 2. **Normalized:** STRICT tables. Money is integer minor units plus `currency` and `currency_exponent` (rule 11). Plaid's sign convention is kept as received.
-3. **Views (`v_*`):** the public interface. They identify accounts by `account_key`, use the human sign for transactions, give exact decimal text next to every `*_minor` column, and carry a `source` column. Columns change only with a major version (rule 8).
+3. **Views (`v_*`):** the public interface. Consumers mirroring data read `v_transaction_changes` plus `v_resync_markers`, which says when an account must be re-read in full. They identify accounts by `account_key`, use the human sign for transactions, give exact decimal text next to every `*_minor` column, and carry a `source` column. Columns change only with a major version (rule 8).
 
 The schema is declared once in `storage/migrations/m0001_initial.py`; the DDL and the catalog both come from that declaration. `docs/schema.md` is generated from the catalog (`python tools/schema_doc.py`), and CI fails if it is out of date.
 
@@ -51,10 +52,10 @@ All Plaid access goes through `ConnectionProvider` (`contracts/provider.py`). Se
 | Lane | Milestone | Owns |
 | --- | --- | --- |
 | A Data | M1 | `src/tallyport/storage/` (except `cipher.py` and `migrations/`), `src/tallyport/reader/`, `rebuild`, upstream importer |
-| B Secrets | M2 | `src/tallyport/platform/credentials.py`, `src/tallyport/secrets/`, log scrubber |
+| B Secrets | M2 | `src/tallyport/secrets/` (Credential Manager through `win32cred`, key handling, log scrubber) |
 | C Sync | M3 | `src/tallyport/sync/`, `src/tallyport/products/`, `src/tallyport/providers/direct.py`, `src/tallyport/link/` |
-| D Worker | M4 | `src/tallyport/worker/`, `src/tallyport/platform/` (scheduler, mutex, power), update check |
-| E GUI | M5 | `src/tallyport/ui/` (glossary included), notifications |
+| D Worker | M4 | `src/tallyport/worker/`, `src/tallyport/platform/` (Task Scheduler, named mutex), update check |
+| E GUI | M5 | `src/tallyport/ui/` (glossary, notifications, tray, power events) |
 | F Backup/export | M6 | `src/tallyport/backup/`, `src/tallyport/export/` |
 | G Docs | M8 | `docs/` (except `PLAN.md`, `schema.md`, `decisions/`), `README.md` |
 | H Packaging | M7 | `packaging/`, `installer/`, release workflow |

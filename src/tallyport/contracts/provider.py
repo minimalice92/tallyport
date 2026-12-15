@@ -117,6 +117,40 @@ class LinkRequest:
     language: str = LINK_LANGUAGE
     # There is deliberately no redirect_uri field (rule 7).
 
+    @classmethod
+    def new(cls, client_name: str, client_user_id: str) -> LinkRequest:
+        """A new bank connection: rule 7 products, consent and 730 days."""
+        return cls(client_name, client_user_id)
+
+    @classmethod
+    def update(
+        cls, client_name: str, client_user_id: str, access_token: str, *, account_selection: bool
+    ) -> LinkRequest:
+        """Update mode (re-login, or add/remove accounts): products stay empty
+        (plan: Implementation notes); consent and history were fixed at link time."""
+        return cls(
+            client_name,
+            client_user_id,
+            access_token=access_token,
+            account_selection=account_selection,
+            products=(),
+            additional_consented_products=(),
+        )
+
+    def check(self) -> None:
+        """Raise ValueError unless this request is exactly one of the two shapes."""
+        if self.access_token is None:
+            ok = (
+                self.products == LINK_PRODUCTS
+                and self.additional_consented_products == LINK_ADDITIONAL_CONSENTED_PRODUCTS
+                and self.days_requested == LINK_DAYS_REQUESTED
+                and not self.account_selection
+            )
+        else:
+            ok = self.products == () and self.additional_consented_products == ()
+        if not ok:
+            raise ValueError("Link request breaks rule 7 or the update-mode shape")
+
 
 @dataclass(frozen=True)
 class LinkToken:
@@ -165,7 +199,13 @@ class SyncPageRequest:
 
 @runtime_checkable
 class ConnectionProvider(Protocol):
-    """All Plaid access. Implementations: Direct (lane C), FakeProvider (tests), Hosted (later)."""
+    """All Plaid access. Implementations: Direct (lane C), FakeProvider (tests), Hosted (later).
+
+    `access_token` is an opaque per-connection credential the provider issued at
+    exchange time: a Plaid access token for Direct, a service handle for Hosted. The
+    core stores it in the secret store under Identity.cred_item(item_id) and never
+    looks inside it.
+    """
 
     contract_version: int
     name: str  # "direct", "fake", "hosted"
@@ -177,6 +217,13 @@ class ConnectionProvider(Protocol):
     # Link and Items
     def create_link_token(self, request: LinkRequest) -> LinkToken: ...
     def exchange_public_token(self, public_token: str) -> Exchange: ...
+    def poll_link(self, token: LinkToken) -> Exchange | None:
+        """Hosted Link (and the Hosted provider): None until the user finishes; then
+        the exchanged connection. Direct polls /link/token/get and exchanges at once
+        (rule 17). Raises ProviderError LINK_ABANDONED or LINK_EXPIRED when it ends
+        without one."""
+        ...
+
     def get_item(self, access_token: str) -> RawResponse: ...
     def remove_item(self, access_token: str) -> RawResponse: ...
 

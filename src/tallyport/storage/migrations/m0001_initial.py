@@ -420,6 +420,48 @@ S.tables.append(
     )
 )
 
+S.tables.append(
+    Table(
+        "connection_settings",
+        "User's name for each bank connection, so two logins at the same bank are told "
+        "apart in progress, status and messages.",
+        (
+            Col("item_id", "TEXT", "The bank connection.", "PRIMARY KEY"),
+            Col("nickname", "TEXT", "User's name for the connection.", example="Family login"),
+            Col("updated_at", "TEXT", "UTC time.", "NOT NULL"),
+        ),
+        owner="user",
+    )
+)
+
+S.tables.append(
+    Table(
+        "resync_markers",
+        "Tells change-feed consumers (F21) to re-read accounts in full: written when what "
+        "the views show changes without a sync stamping the rows (Replace a connection, "
+        "an account excluded or included, category overrides, nickname or group edits).",
+        (
+            Col(
+                "seq",
+                "INTEGER",
+                "Increasing marker number; consumers remember the last read.",
+                "PRIMARY KEY AUTOINCREMENT",
+            ),
+            Col("created_at", "TEXT", "UTC time.", "NOT NULL"),
+            Col(
+                "reason",
+                "TEXT",
+                "Why.",
+                "NOT NULL",
+                values="replace,exclude,include,category_override,nickname,group,rebuild",
+            ),
+            Col("account_key", "TEXT", "Account to re-read; NULL means every account."),
+            Col("run_id", "INTEGER", "Run that wrote it (worker), or NULL (tray)."),
+        ),
+        owner="shared",
+    )
+)
+
 # --- Plaid data (written only by the sync worker) ------------------------------------------
 
 S.tables.append(
@@ -669,11 +711,11 @@ S.tables.append(
             Col("last_payment_date", "TEXT", "Last payment date."),
             Col("is_overdue", "INTEGER", "1 if overdue; NULL if unknown."),
             Col(
-                "purchase_apr_bp",
-                "INTEGER",
-                "Purchase APR.",
-                unit="basis points (1/100 of a percent)",
-                example="2499",
+                "purchase_apr_percent",
+                "TEXT",
+                "Purchase APR, exact decimal text as Plaid sent it.",
+                unit="percent per year",
+                example="24.99",
             ),
             Col("aprs_json", "TEXT", "All APRs as Plaid sent them.", "NOT NULL DEFAULT '[]'"),
             *CURRENCY,
@@ -705,7 +747,11 @@ S.tables.append(
             ),
             money("origination_principal", "Original principal.", sign="positive = owed"),
             Col(
-                "interest_rate_bp", "INTEGER", "Interest rate.", unit="basis points", example="625"
+                "interest_rate_percent",
+                "TEXT",
+                "Interest rate, exact decimal text as Plaid sent it.",
+                unit="percent per year",
+                example="6.125",
             ),
             Col("next_payment_due_date", "TEXT", "Next due date."),
             money("next_payment_amount", "Next payment amount.", sign="positive = owed"),
@@ -1022,9 +1068,9 @@ SELECT t.transaction_id, a.account_key, a.nickname AS account_nickname, a.accoun
        -t.amount_minor AS amount_minor, {money_text("(-t.amount_minor)", "t.currency_exponent")} AS amount,
        t.currency, t.currency_exponent, t.pending_transaction_id,
        COALESCE(ot.category_primary, om.category_primary, t.category_primary) AS category_primary,
-       COALESCE(ot.category_detailed, om.category_detailed,
-                CASE WHEN ot.override_id IS NULL AND om.override_id IS NULL THEN t.category_detailed END)
-         AS category_detailed,
+       CASE WHEN ot.override_id IS NOT NULL THEN ot.category_detailed
+            WHEN om.override_id IS NOT NULL THEN om.category_detailed
+            ELSE t.category_detailed END AS category_detailed,
        COALESCE(ct.display_name, ctp.primary_display_name, 'Other') AS category_name,
        CASE WHEN ot.override_id IS NOT NULL OR om.override_id IS NOT NULL THEN 'override' ELSE 'plaid' END
          AS category_source,
@@ -1036,8 +1082,9 @@ LEFT JOIN first_new fn ON fn.account_id = a.replaced_by_account_id
 LEFT JOIN category_overrides ot ON ot.transaction_id = t.transaction_id
 LEFT JOIN category_overrides om ON om.merchant = t.merchant_name AND om.merchant IS NOT NULL
 LEFT JOIN category_taxonomy ct ON ct.version = 'v2'
-     AND ct.detailed = COALESCE(ot.category_detailed, om.category_detailed,
-                                CASE WHEN ot.override_id IS NULL AND om.override_id IS NULL THEN t.category_detailed END)
+     AND ct.detailed = CASE WHEN ot.override_id IS NOT NULL THEN ot.category_detailed
+                            WHEN om.override_id IS NOT NULL THEN om.category_detailed
+                            ELSE t.category_detailed END
 LEFT JOIN (SELECT DISTINCT primary_code, primary_display_name FROM category_taxonomy WHERE version = 'v2') ctp
      ON ctp.primary_code = COALESCE(ot.category_primary, om.category_primary, t.category_primary)
 WHERE t.removed_at IS NULL AND t.pending = 0 AND a.included = 1
@@ -1130,8 +1177,10 @@ WHERE t.removed_at IS NULL AND t.pending = 1 AND a.included = 1
 S.views.append(
     View(
         "v_transaction_changes",
-        "Change feed (F21): fetch rows with run_id greater than the last "
-        "run you read. Removals, including pending transactions that posted, appear as `removed`.",
+        "Change feed (F21): fetch rows with run_id greater than the last run you read, "
+        "and check v_resync_markers for accounts to re-read in full (Replace, exclusion, "
+        "overrides, renames). Removals, including pending transactions that posted, appear "
+        "as `removed`.",
         """SELECT t.transaction_id, a.account_key, 'added' AS change, t.added_run_id AS run_id, t.date,
        'plaid' AS source
 FROM transactions t JOIN accounts a ON a.account_id = t.account_id
@@ -1164,20 +1213,28 @@ S.views.append(
         "Posted outflows, positive amounts. Card payments and transfers are left out "
         "when the other side is in an account of the same group (same currency and amount, within 3 "
         "days); a transfer to another group counts as spending for the sending group.",
-        f"""SELECT v.transaction_id, v.account_key, v.account_group, v.date, substr(v.date, 1, 7) AS month,
-       v.merchant, v.category_primary, v.category_detailed, v.category_name,
+        f"""WITH posted AS MATERIALIZED (
+    SELECT v.*, julianday(v.date) AS jd, {INTERNAL} AS internal FROM v_transactions v
+  ),
+  paired AS (
+    SELECT DISTINCT v.transaction_id
+    FROM posted v JOIN posted o
+      ON o.account_group = v.account_group AND o.currency = v.currency
+     AND o.amount_minor = -v.amount_minor
+    WHERE v.internal AND v.amount_minor < 0 AND o.account_key <> v.account_key
+      AND abs(o.jd - v.jd) <= 3
+  )
+SELECT v.transaction_id, v.account_key, v.account_nickname, v.account_group, v.date,
+       substr(v.date, 1, 7) AS month, v.merchant, v.category_primary, v.category_detailed,
+       v.category_name,
        -v.amount_minor AS amount_minor, {money_text("(-v.amount_minor)", "v.currency_exponent")} AS amount,
        v.currency, v.currency_exponent, 'plaid' AS source
-FROM v_transactions v
-WHERE v.amount_minor < 0
-  AND NOT ({INTERNAL} AND EXISTS (
-        SELECT 1 FROM v_transactions o
-        WHERE o.account_group = v.account_group AND o.account_key <> v.account_key
-          AND o.currency = v.currency AND o.amount_minor = -v.amount_minor
-          AND abs(julianday(o.date) - julianday(v.date)) <= 3))""",
+FROM posted v
+WHERE v.amount_minor < 0 AND v.transaction_id NOT IN (SELECT transaction_id FROM paired)""",
         (
             Col("transaction_id", "TEXT", "Plaid transaction_id."),
             KEY,
+            NICK,
             GRP,
             Col("date", "TEXT", "Date."),
             Col("month", "TEXT", "YYYY-MM.", example="2026-11"),
@@ -1258,12 +1315,15 @@ S.views.append(
         "v_balances_history",
         "Daily balance per account, continuous across Replace a connection.",
         f"""{BAL_RANKED}
-SELECT account_key, as_of_date, current_minor, {money_text("current_minor", "currency_exponent")} AS current,
+SELECT account_key, nickname AS account_nickname, account_group, as_of_date,
+       current_minor, {money_text("current_minor", "currency_exponent")} AS current,
        available_minor, {money_text("available_minor", "currency_exponent")} AS available,
        currency, currency_exponent, 'plaid' AS source
 FROM ranked WHERE dup = 1""",
         (
             KEY,
+            NICK,
+            GRP,
             Col("as_of_date", "TEXT", "Date."),
             *vmoney("current", "Current balance; for credit and loans, the amount owed.", OWED),
             *vmoney("available", "Available balance.", "positive"),
@@ -1295,7 +1355,7 @@ SELECT account_key, nickname AS account_nickname, account_group, institution_nam
        minimum_payment_minor, {money_text("minimum_payment_minor", "currency_exponent")} AS minimum_payment,
        next_payment_due_date,
        last_payment_amount_minor, {money_text("last_payment_amount_minor", "currency_exponent")} AS last_payment_amount,
-       last_payment_date, is_overdue, purchase_apr_bp, currency, currency_exponent, 'plaid' AS source
+       last_payment_date, is_overdue, purchase_apr_percent, currency, currency_exponent, 'plaid' AS source
 FROM ranked WHERE age = 1""",
         (
             KEY,
@@ -1310,7 +1370,12 @@ FROM ranked WHERE age = 1""",
             *vmoney("last_payment_amount", "Last payment.", "positive = paid"),
             Col("last_payment_date", "TEXT", "Last payment date."),
             Col("is_overdue", "INTEGER", "1 if overdue."),
-            Col("purchase_apr_bp", "INTEGER", "Purchase APR.", unit="basis points"),
+            Col(
+                "purchase_apr_percent",
+                "TEXT",
+                "Purchase APR, exact decimal text.",
+                unit="percent per year",
+            ),
             *VCUR,
             SRC,
         ),
@@ -1325,7 +1390,7 @@ S.views.append(
 SELECT r.account_key, r.nickname AS account_nickname, r.account_group, r.institution_name AS bank,
        r.as_of_date, r.loan_type,
        bl.current_minor AS balance_minor, {money_text("bl.current_minor", "bl.currency_exponent")} AS balance,
-       r.interest_rate_bp, r.next_payment_due_date,
+       r.interest_rate_percent, r.next_payment_due_date,
        r.next_payment_amount_minor, {money_text("r.next_payment_amount_minor", "r.currency_exponent")} AS next_payment_amount,
        r.payoff_date,
        r.ytd_interest_paid_minor, {money_text("r.ytd_interest_paid_minor", "r.currency_exponent")} AS ytd_interest_paid,
@@ -1340,7 +1405,12 @@ WHERE r.age = 1""",
             Col("as_of_date", "TEXT", "Snapshot date."),
             Col("loan_type", "TEXT", "Loan type."),
             *vmoney("balance", "Current balance owed.", OWED),
-            Col("interest_rate_bp", "INTEGER", "Interest rate.", unit="basis points"),
+            Col(
+                "interest_rate_percent",
+                "TEXT",
+                "Interest rate, exact decimal text.",
+                unit="percent per year",
+            ),
             Col("next_payment_due_date", "TEXT", "Next due date."),
             *vmoney("next_payment_amount", "Next payment.", OWED),
             Col("payoff_date", "TEXT", "Expected payoff date."),
@@ -1368,7 +1438,9 @@ SELECT r.stream_id, a.account_key, a.nickname AS account_nickname, a.account_gro
        r.last_date, r.predicted_next_date, r.status, r.first_seen_at, r.last_changed_at,
        r.currency, r.currency_exponent, 'plaid' AS source
 FROM recurring_streams r JOIN acct a ON a.account_id = r.account_id
-WHERE r.is_active = 1 AND a.included = 1""",
+JOIN items i ON i.item_id = r.item_id
+WHERE r.is_active = 1 AND a.included = 1
+  AND a.replaced_by_account_id IS NULL AND i.archived_at IS NULL""",
         (
             Col("stream_id", "TEXT", "Plaid stream_id."),
             KEY,
@@ -1392,6 +1464,68 @@ WHERE r.is_active = 1 AND a.included = 1""",
             Col("first_seen_at", "TEXT", "First seen (UTC)."),
             Col("last_changed_at", "TEXT", "Last change (UTC)."),
             *VCUR,
+            SRC,
+        ),
+    )
+)
+
+S.views.append(
+    View(
+        "v_recurring_history",
+        "Every recorded change to a recurring stream (price, frequency, status), in human "
+        "sign, so consumers can report price changes. Newest last per stream.",
+        f"""WITH{ACCT_CTE}
+SELECT h.stream_id, a.account_key, a.nickname AS account_nickname, a.account_group,
+       r.merchant_name AS merchant, h.seen_at, h.seen_run_id AS run_id,
+       -h.average_amount_minor AS average_amount_minor,
+       {money_text("(-h.average_amount_minor)", "h.currency_exponent")} AS average_amount,
+       -h.last_amount_minor AS last_amount_minor,
+       {money_text("(-h.last_amount_minor)", "h.currency_exponent")} AS last_amount,
+       h.frequency, h.status, h.is_active, h.predicted_next_date,
+       h.currency, h.currency_exponent, 'plaid' AS source
+FROM recurring_stream_history h
+JOIN recurring_streams r ON r.stream_id = h.stream_id
+JOIN acct a ON a.account_id = r.account_id
+WHERE a.included = 1""",
+        (
+            Col("stream_id", "TEXT", "Plaid stream_id."),
+            KEY,
+            NICK,
+            GRP,
+            Col("merchant", "TEXT", "Merchant."),
+            Col("seen_at", "TEXT", "UTC time the change was seen."),
+            Col("run_id", "INTEGER", "Run that saw it."),
+            *vmoney("average_amount", "Average amount then.", HUMAN),
+            *vmoney("last_amount", "Last amount then.", HUMAN),
+            Col("frequency", "TEXT", "Frequency then."),
+            Col("status", "TEXT", "Plaid status then."),
+            Col("is_active", "INTEGER", "1 if active then."),
+            Col("predicted_next_date", "TEXT", "Prediction then."),
+            *VCUR,
+            SRC,
+        ),
+    )
+)
+
+S.views.append(
+    View(
+        "v_resync_markers",
+        "Read with v_transaction_changes (F21): each marker newer than the last one you "
+        "read means re-read that account (or, with no account_key, everything) in full, "
+        "because what the views show changed without a sync stamping the rows.",
+        """SELECT seq, created_at, reason, account_key, run_id, 'plaid' AS source
+FROM resync_markers""",
+        (
+            Col("seq", "INTEGER", "Increasing marker number."),
+            Col("created_at", "TEXT", "UTC time."),
+            Col(
+                "reason",
+                "TEXT",
+                "Why.",
+                values="replace,exclude,include,category_override,nickname,group,rebuild",
+            ),
+            Col("account_key", "TEXT", "Account to re-read; NULL means all."),
+            Col("run_id", "INTEGER", "Run that wrote it, if the worker did."),
             SRC,
         ),
     )
@@ -1442,36 +1576,46 @@ S.views.append(
         "v_status",
         "Data age and health per bank connection, plus one overall row (F22). "
         "Consumers show data as stale after 24 hours without a successful sync.",
-        """SELECT 'bank' AS scope, i.item_id AS connection_id, i.institution_name AS bank,
-       CASE WHEN i.archived_at IS NOT NULL THEN 'archived'
-            WHEN i.status = 'active' AND i.error_code IS NULL THEN 'ok'
-            ELSE i.status END AS health,
-       i.error_code, i.last_synced_at AS data_as_of, i.last_successful_update AS bank_updated_at,
-       i.consent_expires_at,
-       CASE WHEN i.transactions_update_status = 'HISTORICAL_UPDATE_COMPLETE' THEN 1 ELSE 0 END AS history_complete,
-       CASE WHEN i.archived_at IS NULL AND i.status IN ('login_required','needs_action','disconnected')
-            THEN 1 ELSE 0 END AS needs_action,
+        """WITH h AS (
+    SELECT i.*, cs.nickname AS connection_name,
+           CASE WHEN i.archived_at IS NOT NULL THEN 'archived'
+                WHEN i.status = 'active' AND i.error_code IS NULL THEN 'ok'
+                WHEN i.status = 'active' THEN 'error'
+                ELSE i.status END AS health
+    FROM items i LEFT JOIN connection_settings cs ON cs.item_id = i.item_id
+  )
+SELECT 'bank' AS scope, item_id AS connection_id, institution_name AS bank,
+       COALESCE(connection_name, institution_name) AS connection_name, health,
+       error_code, last_synced_at AS data_as_of, last_successful_update AS bank_updated_at,
+       consent_expires_at,
+       CASE WHEN transactions_update_status = 'HISTORICAL_UPDATE_COMPLETE' THEN 1 ELSE 0 END AS history_complete,
+       CASE WHEN health IN ('login_required','needs_action','disconnected') THEN 1 ELSE 0 END AS needs_action,
        NULL AS connections_used, 'plaid' AS source
-FROM items i
+FROM h
 UNION ALL
-SELECT 'overall', NULL, NULL,
-       CASE WHEN EXISTS (SELECT 1 FROM items WHERE archived_at IS NULL AND status = 'error') THEN 'error'
-            WHEN EXISTS (SELECT 1 FROM items WHERE archived_at IS NULL
-                         AND status IN ('login_required','needs_action','disconnected')) THEN 'needs_action'
+SELECT 'overall', NULL, NULL, NULL,
+       CASE WHEN EXISTS (SELECT 1 FROM h WHERE health = 'error') THEN 'error'
+            WHEN EXISTS (SELECT 1 FROM h WHERE health IN ('login_required','needs_action','disconnected'))
+              THEN 'needs_action'
             ELSE 'ok' END,
        NULL,
-       (SELECT MIN(last_synced_at) FROM items WHERE archived_at IS NULL),
+       (SELECT MIN(last_synced_at) FROM h WHERE archived_at IS NULL),
        NULL, NULL,
        (SELECT COALESCE(MIN(transactions_update_status = 'HISTORICAL_UPDATE_COMPLETE'), 1)
-          FROM items WHERE archived_at IS NULL),
-       (SELECT COUNT(*) > 0 FROM items WHERE archived_at IS NULL
-          AND status IN ('login_required','needs_action','disconnected')),
-       (SELECT COUNT(*) FROM items WHERE plaid_env = 'production'),
+          FROM h WHERE archived_at IS NULL),
+       (SELECT COUNT(*) > 0 FROM h WHERE health IN ('login_required','needs_action','disconnected')),
+       (SELECT COUNT(*) FROM h WHERE plaid_env = 'production'),
        'plaid'""",
         (
             Col("scope", "TEXT", "bank or overall.", values="bank,overall"),
             Col("connection_id", "TEXT", "Plaid item_id; NULL on the overall row."),
             BANK,
+            Col(
+                "connection_name",
+                "TEXT",
+                "The user's name for the connection, else the bank's name.",
+                example="Family login",
+            ),
             Col(
                 "health",
                 "TEXT",
@@ -1491,8 +1635,8 @@ SELECT 'overall', NULL, NULL,
             Col(
                 "connections_used",
                 "INTEGER",
-                "Production connections ever linked (overall row only); "
-                "the Trial allows 10 for good.",
+                "Production connections ever linked, archived and removed ones included "
+                "(overall row only). The limit itself comes from the connection provider.",
             ),
             SRC,
         ),

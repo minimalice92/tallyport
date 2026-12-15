@@ -69,6 +69,22 @@ class ItemContext:
     product_state: ProductState
     cursor: str | None  # transactions only
     consented_products: frozenset[str]
+    last_success: dt.datetime | None = None  # this product's last success for this Item
+    first_run: bool = False  # no success yet: e.g. investments fetch 24 months, else 30 days
+    # Accounts the user excluded (F12): normalize drops their rows and the writer
+    # refuses them, so excluded accounts are never written.
+    excluded_account_ids: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class WindowReplace:
+    """Rows of `table` for these accounts dated within [start, end] that the batch does
+    not contain are tombstoned (re-fetched windows such as investment transactions)."""
+
+    table: str
+    account_ids: frozenset[str]
+    start: dt.date
+    end: dt.date
 
 
 @dataclass
@@ -79,6 +95,7 @@ class NormalizedBatch:
     raw: list[RawResponse]
     rows: dict[str, list[Mapping[str, Any]]] = field(default_factory=dict)  # table -> rows
     tombstones: dict[str, list[str]] = field(default_factory=dict)  # table -> removed keys
+    windows: list[WindowReplace] = field(default_factory=list)
     cursor: str | None = None  # new transactions cursor, saved in the same commit
     unknown_fields: list[tuple[str, str]] = field(default_factory=list)  # (endpoint, path)
 
