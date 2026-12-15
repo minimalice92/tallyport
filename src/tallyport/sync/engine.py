@@ -83,9 +83,26 @@ Timings = Callable[[str, str], int | None]  # (item_id, step) -> learned expecte
 class _BankStopped(Exception):
     """A bank's run ends early; `result` says how."""
 
-    def __init__(self, result: RunResult, code: str | None, request_id: str | None) -> None:
+    def __init__(
+        self,
+        result: RunResult,
+        code: str | None,
+        request_id: str | None,
+        err: ProviderError | None = None,
+    ) -> None:
         super().__init__(code)
-        self.result, self.code, self.request_id = result, code, request_id
+        self.result, self.code, self.request_id, self.err = result, code, request_id, err
+
+
+def _call_details(err: ProviderError | None) -> dict[str, Any]:
+    """record_failure's keyword arguments from the failed call (contract v3)."""
+    if err is None:
+        return {}
+    return {
+        "endpoint": err.endpoint,
+        "http_status": err.http_status,
+        "duration_ms": err.duration_ms,
+    }
 
 
 @dataclass
@@ -133,6 +150,8 @@ class Engine:
         self.secrets = secrets
         self.identity = identity or branding.identity()
         self.run_id = run_id
+        # The failed call behind a bank's "partial" result; one key per bank thread.
+        self._failed_calls: dict[str, ProviderError] = {}
         self.clock = clock
         self.sleep = sleep
         self.backoff_s = tuple(
@@ -257,7 +276,9 @@ class Engine:
             result.result = stop.result
             result.error_code, result.request_id = stop.code, stop.request_id
             if stop.code:
-                writer.record_failure(run_id, item.item_id, stop.code, stop.request_id)
+                writer.record_failure(
+                    run_id, item.item_id, stop.code, stop.request_id, **_call_details(stop.err)
+                )
         except Exception as ex:  # one bank failing never stops the others
             log.exception("bank %s failed: %s", item.item_id, type(ex).__name__)
             result.result = RunResult.FAILED
@@ -356,7 +377,13 @@ class Engine:
             check()
             writer.commit_item(detail)
         if result.result == RunResult.PARTIAL and result.error_code:
-            writer.record_failure(run_id, iid, result.error_code, result.request_id)
+            writer.record_failure(
+                run_id,
+                iid,
+                result.error_code,
+                result.request_id,
+                **_call_details(self._failed_calls.get(iid)),
+            )
 
     def _phase1_calls(
         self,
@@ -405,7 +432,9 @@ class Engine:
         try:
             return self._step(progress, cancel, update, item_id, step, call)
         except _ProductError as ex:
-            raise _BankStopped(RunResult.FAILED, ex.err.error_code, ex.err.request_id) from None
+            raise _BankStopped(
+                RunResult.FAILED, ex.err.error_code, ex.err.request_id, ex.err
+            ) from None
 
     def _run_module(
         self,
@@ -475,6 +504,7 @@ class Engine:
             )
             result.result = RunResult.PARTIAL
             result.error_code, result.request_id = ex.err.error_code, ex.err.request_id
+            self._failed_calls[item.item_id] = ex.err
             return False
         batch: NormalizedBatch = module.normalize(ctx, raw)
         update.batches.append(batch)
@@ -516,7 +546,7 @@ class Engine:
                 if action in health.NEEDS_USER:
                     update.item_fields |= health.error_fields(err.error_code, err.request_id)
                     raise _BankStopped(
-                        RunResult.NEEDS_USER, err.error_code, err.request_id
+                        RunResult.NEEDS_USER, err.error_code, err.request_id, err
                     ) from None
                 if action is ErrorAction.TRANSIENT and attempt < len(self.backoff_s):
                     self._wait(progress, cancel, item_id, self.backoff_s[attempt])

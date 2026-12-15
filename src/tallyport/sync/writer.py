@@ -26,9 +26,26 @@ class SerialWriter:
         self._do("commit_item", update)
 
     def record_failure(
-        self, run_id: int, item_id: str, error_code: str, request_id: str | None
+        self,
+        run_id: int,
+        item_id: str,
+        error_code: str,
+        request_id: str | None,
+        *,
+        endpoint: str | None = None,
+        http_status: int | None = None,
+        duration_ms: int | None = None,
     ) -> None:
-        self._do("record_failure", run_id, item_id, error_code, request_id)
+        self._pool.submit(
+            self._writer.record_failure,
+            run_id,
+            item_id,
+            error_code,
+            request_id,
+            endpoint=endpoint,
+            http_status=http_status,
+            duration_ms=duration_ms,
+        ).result()
 
     def shutdown(self) -> None:
         """Stops the thread; the underlying writer stays open (its owner closes it)."""
