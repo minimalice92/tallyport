@@ -1,0 +1,4 @@
+nulltype is licensed under the Apache License, Version 2.0 (per its package
+metadata; the wheel ships no license file). The full license text is in
+LICENSE, which ships beside this file.
+Source: https://github.com/jonathaneunice/nulltype

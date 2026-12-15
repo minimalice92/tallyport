@@ -1,0 +1,7 @@
+OpenSSL 3.x is statically linked into the sqlcipher3-wheels Windows module
+(OpenSSL 3.6.0, used only for encryption at rest) and is bundled with CPython
+for Windows (the _ssl and _hashlib modules, used for HTTPS).
+
+OpenSSL 3.x is licensed under the Apache License, Version 2.0. The full license
+text is in LICENSE, which ships beside this file.
+Source: https://www.openssl.org/source/
