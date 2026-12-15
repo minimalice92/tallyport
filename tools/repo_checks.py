@@ -190,6 +190,8 @@ DDL_ALLOWED = [
     "tests/*",
     "spikes/*",
     "tools/*",
+    # Builds tokens.db, a private SQLCipher file inside each backup, not the app database.
+    "src/tallyport/backup/format.py",
     "plaid-sync.py",
     "transactionsdb.py",
 ]  # upstream files keep their own schema
