@@ -1,0 +1,5 @@
+wxPython contains wxWidgets (https://www.wxwidgets.org). Both are licensed
+under the wxWindows Library Licence, Version 3.1 (LGPL-2.0-or-later WITH
+WxWindows-exception-3.1), whose exception permits distributing binary builds on
+the distributor's own terms. The licence text is reproduced in the wxPython
+entry above.

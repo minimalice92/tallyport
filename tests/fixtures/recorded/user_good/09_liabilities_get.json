@@ -1,0 +1,450 @@
+{
+ "accounts": [
+  {
+   "account_id": "ovBB5NEKbPcbQg7pX7R3TPbdd4oLpJCX94qe7",
+   "apy": 0,
+   "balances": {
+    "available": 100,
+    "current": 110,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "0000",
+   "name": "Plaid Checking",
+   "official_name": "Plaid Gold Standard 0% Interest Checking",
+   "subtype": "checking",
+   "type": "depository"
+  },
+  {
+   "account_id": "go55bZ9RpzTwX76jx6R9C3VoolqydEUlDj8p1",
+   "apy": 0.1,
+   "balances": {
+    "available": 200,
+    "current": 210,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "1111",
+   "name": "Plaid Saving",
+   "official_name": "Plaid Silver Standard 0.1% Interest Saving",
+   "subtype": "savings",
+   "type": "depository"
+  },
+  {
+   "account_id": "8gkkpVKn65Clx15735WXC8dJJRxjGlCxav3o8",
+   "apy": 0.2,
+   "balances": {
+    "available": null,
+    "current": 1000,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "mask": "2222",
+   "name": "Plaid CD",
+   "official_name": "Plaid Bronze Standard 0.2% Interest CD",
+   "subtype": "cd",
+   "type": "depository"
+  },
+  {
+   "account_id": "EJ559Eeq7PfjW1MBRMqPIlyBBKbZ9VtjQZxn5",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 410,
+    "iso_currency_code": "USD",
+    "limit": 2000,
+    "unofficial_currency_code": null
+   },
+   "mask": "3333",
+   "name": "Plaid Credit Card",
+   "official_name": "Plaid Diamond 12.5% APR Interest Credit Card",
+   "subtype": "credit card",
+   "type": "credit"
+  },
+  {
+   "account_id": "W355RgN1JbCdjVmZ9m1LsPBAAp4WgDCWMoZz3",
+   "apy": 1.85,
+   "balances": {
+    "available": 43200,
+    "current": 43200,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "mask": "4444",
+   "name": "Plaid Money Market",
+   "official_name": "Plaid Platinum Standard 1.85% Interest Money Market",
+   "subtype": "money market",
+   "type": "depository"
+  },
+  {
+   "account_id": "AJRRnbND1dfaokMxRMzdfX8ww1RA54CWwRrNJ",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 320.76,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "mask": "5555",
+   "name": "Plaid IRA",
+   "official_name": null,
+   "subtype": "ira",
+   "type": "investment"
+  },
+  {
+   "account_id": "GJ55QBZrw7feD4pnBpr7FG8aaNzKZVHW9JMgM",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 23631.9805,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "mask": "6666",
+   "name": "Plaid 401k",
+   "official_name": null,
+   "subtype": "401k",
+   "type": "investment"
+  },
+  {
+   "account_id": "nvzz51Eq4Ncbna7Lm75kTXGjja8dMBC8kPlqq",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 65262,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "personal",
+   "mask": "7777",
+   "name": "Plaid Student Loan",
+   "official_name": null,
+   "subtype": "student",
+   "type": "loan"
+  },
+  {
+   "account_id": "bZJJxQEbp5u1wNJdvJ5PFoxZZqL1gDiGLgbpX",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 56302.06,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "mask": "8888",
+   "name": "Plaid Mortgage",
+   "official_name": null,
+   "subtype": "mortgage",
+   "type": "loan"
+  },
+  {
+   "account_id": "mvkk5ZylJ4cbPJw19wrzTl6DDdqaB5t7jRyZ5",
+   "apy": null,
+   "balances": {
+    "available": 6009,
+    "current": 6009,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "mask": "9001",
+   "name": "Plaid HSA",
+   "official_name": "Plaid Cares Health Savings Account",
+   "subtype": "hsa",
+   "type": "depository"
+  },
+  {
+   "account_id": "yweeVzqPdoupleAbkA8vcJPzzynk5Qfrdk6Rq",
+   "apy": null,
+   "balances": {
+    "available": 12060,
+    "current": 12060,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "mask": "9002",
+   "name": "Plaid Cash Management",
+   "official_name": "Plaid Growth Cash Management",
+   "subtype": "cash management",
+   "type": "depository"
+  },
+  {
+   "account_id": "9JAA8NrbklfqdbmxQmzluaAyyW147wTl8zxNL",
+   "apy": null,
+   "balances": {
+    "available": null,
+    "current": 23211.33,
+    "iso_currency_code": "USD",
+    "limit": null,
+    "unofficial_currency_code": null
+   },
+   "mask": "9003",
+   "name": "Plaid Auto Loan",
+   "official_name": null,
+   "subtype": "auto",
+   "type": "loan"
+  },
+  {
+   "account_id": "vvPPq9XaB1c7LMQGBQgjfPbMM6AlqDCoxa6Qp",
+   "apy": null,
+   "balances": {
+    "available": 47647.5,
+    "current": 13500.5,
+    "iso_currency_code": "USD",
+    "limit": 61148,
+    "unofficial_currency_code": null
+   },
+   "mask": "9004",
+   "name": "Plaid Home Equity Line of Credit",
+   "official_name": null,
+   "subtype": "home equity",
+   "type": "loan"
+  },
+  {
+   "account_id": "Rq558X37BESrgjknlk7JtP5jjXaQvWCzj7pVq",
+   "apy": null,
+   "balances": {
+    "available": 4980,
+    "current": 5020,
+    "iso_currency_code": "USD",
+    "limit": 10000,
+    "unofficial_currency_code": null
+   },
+   "holder_category": "business",
+   "mask": "9999",
+   "name": "Plaid Business Credit Card",
+   "official_name": "Plaid Platinum Small Business Credit Card",
+   "subtype": "credit card",
+   "type": "credit"
+  }
+ ],
+ "item": {
+  "available_products": [
+   "assets",
+   "auth",
+   "balance",
+   "cashflow_report",
+   "cra_base_report",
+   "cra_home_lending_voa",
+   "cra_income_complete",
+   "cra_income_insights",
+   "cra_monitoring",
+   "identity",
+   "identity_match",
+   "income_verification",
+   "investments_auth",
+   "liabilities_report",
+   "protect_linked_bank",
+   "protect_transactions",
+   "signal",
+   "statements",
+   "transactions_refresh",
+   "transfer"
+  ],
+  "billed_products": [
+   "investments",
+   "liabilities",
+   "recurring_transactions",
+   "transactions"
+  ],
+  "consent_expiration_time": null,
+  "error": null,
+  "institution_id": "ins_109508",
+  "institution_name": "First Platypus Bank",
+  "item_id": "LJ55VyldM1fLrz6xQ6d1HekeeP1lgVHL3JnAL",
+  "products": [
+   "investments",
+   "liabilities",
+   "transactions"
+  ],
+  "update_type": "background",
+  "webhook": ""
+ },
+ "liabilities": {
+  "credit": [
+   {
+    "account_id": "EJ559Eeq7PfjW1MBRMqPIlyBBKbZ9VtjQZxn5",
+    "aprs": [
+     {
+      "apr_percentage": 15.24,
+      "apr_type": "balance_transfer_apr",
+      "balance_subject_to_apr": 1562.32,
+      "interest_charge_amount": 130.22
+     },
+     {
+      "apr_percentage": 27.95,
+      "apr_type": "cash_apr",
+      "balance_subject_to_apr": 56.22,
+      "interest_charge_amount": 14.81
+     },
+     {
+      "apr_percentage": 12.5,
+      "apr_type": "purchase_apr",
+      "balance_subject_to_apr": 157.01,
+      "interest_charge_amount": 25.66
+     },
+     {
+      "apr_percentage": 0,
+      "apr_type": "special",
+      "balance_subject_to_apr": 1000,
+      "interest_charge_amount": 0
+     }
+    ],
+    "cash_advance_limit": null,
+    "is_overdue": false,
+    "last_payment_amount": 168.25,
+    "last_payment_date": "2019-05-22",
+    "last_statement_balance": 1708.77,
+    "last_statement_issue_date": "2019-05-28",
+    "minimum_payment_amount": 20,
+    "next_payment_due_date": "2020-05-28"
+   }
+  ],
+  "line_of_credit": [
+   {
+    "account_id": "vvPPq9XaB1c7LMQGBQgjfPbMM6AlqDCoxa6Qp",
+    "aprs": [
+     {
+      "apr_percentage": 8.5,
+      "apr_type": "purchase_apr",
+      "balance_subject_to_apr": 13500.5,
+      "interest_charge_amount": 89.15
+     }
+    ],
+    "available_credit": 47647.5,
+    "credit_limit": 61148,
+    "draw_period_end_date": "2027-05-22",
+    "finance_charges": 89.15,
+    "interest_rate": {
+     "percentage": 8.5,
+     "type": "variable"
+    },
+    "last_payment_amount": 500,
+    "last_payment_date": "2026-08-01",
+    "last_statement_balance": 13480.25,
+    "last_statement_issue_date": "2026-08-05",
+    "minimum_payment_amount": 150,
+    "next_payment_amount": 150,
+    "next_payment_due_date": "2026-09-01",
+    "past_due_amount": 0,
+    "principal_balance": 13500.5
+   }
+  ],
+  "loan": [
+   {
+    "account_id": "9JAA8NrbklfqdbmxQmzluaAyyW147wTl8zxNL",
+    "account_number": null,
+    "compounding_period": "monthly",
+    "interest_rate": {
+     "percentage": 6.24,
+     "type": "fixed"
+    },
+    "last_payment_amount": 411.37,
+    "last_payment_date": "2026-07-15",
+    "loan_term_months": 85,
+    "maturity_date": "2029-04-15",
+    "next_payment_amount": 411.37,
+    "next_payment_due_date": "2026-08-15",
+    "origination_date": "2022-03-18",
+    "origination_principal_amount": 28411.35,
+    "payment_count": 85,
+    "payment_frequency": "monthly",
+    "payoff_amount": 23245.38,
+    "principal_balance": 23211.33,
+    "ytd_interest_paid": 611.4
+   }
+  ],
+  "mortgage": [
+   {
+    "account_id": "bZJJxQEbp5u1wNJdvJ5PFoxZZqL1gDiGLgbpX",
+    "account_number": null,
+    "current_late_fee": 25,
+    "escrow_balance": 1200,
+    "has_pmi": true,
+    "has_prepayment_penalty": true,
+    "interest_rate": {
+     "percentage": 3.99,
+     "type": "fixed"
+    },
+    "last_payment_amount": 3141.54,
+    "last_payment_date": "2019-08-01",
+    "loan_term": "30 year",
+    "loan_type_description": "conventional",
+    "maturity_date": "2045-07-31",
+    "next_monthly_payment": 3141.54,
+    "next_payment_due_date": "2019-11-15",
+    "origination_date": "2015-08-01",
+    "origination_principal_amount": 425000,
+    "past_due_amount": 2304,
+    "property_address": {
+     "city": "Malakoff",
+     "country": "US",
+     "postal_code": "14236",
+     "region": "NY",
+     "street": "2992 Cameron Road"
+    },
+    "ytd_interest_paid": 12300.4,
+    "ytd_principal_paid": 12340.5
+   }
+  ],
+  "student": [
+   {
+    "account_id": "nvzz51Eq4Ncbna7Lm75kTXGjja8dMBC8kPlqq",
+    "account_number": null,
+    "disbursement_dates": [
+     "2002-08-28"
+    ],
+    "expected_payoff_date": "2032-07-28",
+    "guarantor": "DEPT OF ED",
+    "interest_rate_percentage": 5.25,
+    "is_overdue": false,
+    "last_payment_amount": 138.05,
+    "last_payment_date": "2019-04-22",
+    "last_statement_balance": 138.05,
+    "last_statement_issue_date": "2019-04-28",
+    "loan_name": "Consolidation",
+    "loan_status": {
+     "end_date": "2032-07-28",
+     "type": "repayment"
+    },
+    "minimum_payment_amount": 25,
+    "next_payment_due_date": "2019-05-28",
+    "origination_date": "2002-08-28",
+    "origination_principal_amount": 25000,
+    "outstanding_interest_amount": 6227.36,
+    "payment_reference_number": null,
+    "pslf_status": {
+     "estimated_eligibility_date": "2021-01-01",
+     "payments_made": 78,
+     "payments_remaining": 42
+    },
+    "repayment_plan": {
+     "description": "Standard Repayment",
+     "type": "standard"
+    },
+    "sequence_number": "1",
+    "servicer_address": {
+     "city": "San Matias",
+     "country": "US",
+     "postal_code": "99415",
+     "region": "CA",
+     "street": "123 Relaxation Road"
+    },
+    "ytd_interest_paid": 280.55,
+    "ytd_principal_paid": 271.65
+   }
+  ]
+ },
+ "request_id": "eb42c3a1fc6f5fd"
+}

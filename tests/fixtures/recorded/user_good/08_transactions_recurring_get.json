@@ -1,0 +1,468 @@
+{
+ "inflow_streams": [
+  {
+   "account_id": "go55bZ9RpzTwX76jx6R9C3VoolqydEUlDj8p1",
+   "average_amount": {
+    "amount": -4.22
+   },
+   "category": [
+    "Transfer",
+    "Credit"
+   ],
+   "category_id": "21005000",
+   "description": "INTRST PYMNT",
+   "first_date": "2024-12-15",
+   "frequency": "MONTHLY",
+   "is_active": true,
+   "is_user_modified": false,
+   "last_amount": {
+    "amount": -4.22
+   },
+   "last_date": "2026-12-05",
+   "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+   "merchant_name": "",
+   "personal_finance_category": {
+    "confidence_level": "UNKNOWN",
+    "detailed": "TRANSFER_IN_ACCOUNT_TRANSFER",
+    "primary": "TRANSFER_IN",
+    "version": "v2"
+   },
+   "predicted_next_date": "2027-01-05",
+   "status": "MATURE",
+   "stream_id": "VB55WG4MpninEVk3mkMXhqpdGp6oABsWeVa1W",
+   "transaction_ids": [
+    "MJ557GqalLfpeQXVlXaLc4LR5yQ8BRFLlaoyQ",
+    "Ql55JgBjz8CnwR6BM6jWhN1nW36DLnuwMbd7b",
+    "7oEEp3qGPwT8pDnKjnxqHXMpLa38EptdlDGnE",
+    "AJRRnbND1dfaokMxRMzdfXMEkQVKqEt9jqvAe",
+    "EJ559Eeq7PfjW1MBRMqPIlXwMaE56wt4RWLkz",
+    "go55bZ9RpzTwX76jx6R9C3wbKGzRDbCEVAXnP",
+    "pv335pwrgjcRwXmopmPxcqjz3ygL1ztprPxVK",
+    "1Q11l3ZoJvhQbEN5ZNaDF68GPARgqGfpK6weq",
+    "Za55qD7ob9Snj6Zl7Zobh93AEdwpQATeRZjXg",
+    "eL55vQE96KiowZDNgD9WflPa8rVqeatrdAw5y",
+    "jvllbXEDpxcbKwnQlngqTj6bLGJm1bF6Mn3Lj",
+    "NJ55RbK4qpfoAyJ9jJ4pfXexzkV5WxtyjR15d",
+    "aQ55eypnkwh596gxMgnLfk7ErdRJgESZay9Qa",
+    "xv77rwlNxpcm187bK76ecZLjznGWvjF67rEV1",
+    "BJ66RdPVwaf43nb9ebGaSgyr1boLQrf4WmG8K",
+    "rvddJyEBqec7vR68L6KafXrLVQAJBLt7P8v6e",
+    "qvxxRpwzl7cNk57gR79dT5PyrEQpLysgmpq7r",
+    "kvqqyjEVwdcezPoVZoXKF3DxP9gAMxCLQMbd7",
+    "5kggoGpW7DUkxDrBZr8LFj6x8AzQgxF5wkD78",
+    "VB55WG4MpninEVk3mkMXhqp7rKg8R7t9mGJPP",
+    "Xx558EPLomumyDvaWvLBc1Dpav9J5pib6oRnN",
+    "Rq558X37BESrgjknlk7JtP9gB4AmMgcaleQb8",
+    "9JAA8NrbklfqdbmxQmzluaJd3pvNQdt4GdmQZ",
+    "mvkk5ZylJ4cbPJw19wrzTlpVQGxj4VtgmB5zB",
+    "mvkk5ZylJ4cbPJw19wrzTl63VeJmoNCgoyxD1"
+   ]
+  }
+ ],
+ "outflow_streams": [
+  {
+   "account_id": "EJ559Eeq7PfjW1MBRMqPIlyBBKbZ9VtjQZxn5",
+   "average_amount": {
+    "amount": 2078.5
+   },
+   "category": [
+    "Payment"
+   ],
+   "category_id": "16000000",
+   "description": "AUTOMATIC PAYMENT - THANK",
+   "first_date": "2024-12-29",
+   "frequency": "MONTHLY",
+   "is_active": true,
+   "is_user_modified": false,
+   "last_amount": {
+    "amount": 2078.5
+   },
+   "last_date": "2026-11-19",
+   "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+   "merchant_name": "",
+   "personal_finance_category": {
+    "confidence_level": "UNKNOWN",
+    "detailed": "TRANSFER_OUT_ACCOUNT_TRANSFER",
+    "primary": "TRANSFER_OUT",
+    "version": "v2"
+   },
+   "predicted_next_date": "2026-12-19",
+   "status": "MATURE",
+   "stream_id": "zvQQmxKjJgcX3e5Br5EZCKQbPQgExBCoWyVr6",
+   "transaction_ids": [
+    "wvjjK9E43LcQNJknXkl7FakXVp83LXtPNn6zK",
+    "vvPPq9XaB1c7LMQGBQgjfPRepwv3JecqzyDbn",
+    "GJ55QBZrw7feD4pnBpr7FG9qL3vDxqF6BD4KN",
+    "ovBB5NEKbPcbQg7pX7R3TPKr7jgZarcoM63QZ",
+    "Ql55JgBjz8CnwR6BM6jWhN1nW36DLnuwMbdPQ",
+    "41oorjLE6Xu8wDK1zKLPHXQ3xEVWo3tJrGxpM",
+    "zvQQmxKjJgcX3e5Br5EZCKQNX9MlDNfl7kGdR",
+    "JJ55ERL3kZfMXKA74A3ZfQlxG5zLaxhB4zLeW",
+    "6p88gNlAXVu8NEzMqzp5HKVZNwml3Zf89vRPG",
+    "bZJJxQEbp5u1wNJdvJ5PFoEVvlJ3yVfmxAw6G",
+    "8gkkpVKn65Clx15735WXC8ae3bpwQeFW1DyJa",
+    "MJ557GqalLfpeQXVlXaLc4LR5yQ8BRFLlaoRo",
+    "AJRRnbND1dfaokMxRMzdfXMEkQVKqEt9jqvxx",
+    "pv335pwrgjcRwXmopmPxcqjz3ygL1ztprPxQW",
+    "eL55vQE96KiowZDNgD9WflPa8rVqeatrdAwmo",
+    "aQ55eypnkwh596gxMgnLfk7ErdRJgESZay9DX",
+    "rvddJyEBqec7vR68L6KafXrLVQAJBLt7P8v17",
+    "5kggoGpW7DUkxDrBZr8LFj6x8AzQgxF5wkD8m",
+    "Rq558X37BESrgjknlk7JtP9gB4AmMgcaleQAK",
+    "nvzz51Eq4Ncbna7Lm75kTXVDrPgJ4DtAe1BQV",
+    "go55bZ9RpzTwX76jx6R9C3wbKGzRDbCEVAX5q",
+    "Za55qD7ob9Snj6Zl7Zobh93AEdwpQATeRZjlQ",
+    "NJ55RbK4qpfoAyJ9jJ4pfXexzkV5WxtyjR1Kk",
+    "DJ558j7loNfPyzMowMlNFovZKMdWGgU3oWV5Q"
+   ]
+  },
+  {
+   "account_id": "EJ559Eeq7PfjW1MBRMqPIlyBBKbZ9VtjQZxn5",
+   "average_amount": {
+    "amount": 500
+   },
+   "category": [
+    "Shops",
+    "Sporting Goods"
+   ],
+   "category_id": "19046000",
+   "description": "Madison Bicycle Shop",
+   "first_date": "2024-12-29",
+   "frequency": "MONTHLY",
+   "is_active": true,
+   "is_user_modified": false,
+   "last_amount": {
+    "amount": 500
+   },
+   "last_date": "2026-11-19",
+   "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+   "merchant_name": "Madison Bicycle Center",
+   "personal_finance_category": {
+    "confidence_level": "UNKNOWN",
+    "detailed": "GENERAL_MERCHANDISE_SPORTING_GOODS",
+    "primary": "GENERAL_MERCHANDISE",
+    "version": "v2"
+   },
+   "predicted_next_date": "2026-12-19",
+   "status": "MATURE",
+   "stream_id": "KJ55n9kxRMf1JgorZoxMFEpBapPb3KiVb9yq5",
+   "transaction_ids": [
+    "DJ558j7loNfPyzMowMlNFo4KrL9D8Kf3wj8NZ",
+    "yweeVzqPdoupleAbkA8vcJNW9Vqr8Wf43VQP4",
+    "W355RgN1JbCdjVmZ9m1LsPRdQKlN6dc69eG3V",
+    "LJ55VyldM1fLrz6xQ6d1HeXMmalgVMIkQZJ6b",
+    "7oEEp3qGPwT8pDnKjnxqHXMpLa38EptdlDGby",
+    "d155waEygquv3Z94Q9yrHBWemGzw7eiJMV3ye",
+    "KJ55n9kxRMf1JgorZoxMFEpvj6N5XvIRZdvDw",
+    "wvjjK9E43LcQNJknXkl7FakXVp83LXtPNn61K",
+    "vvPPq9XaB1c7LMQGBQgjfPRepwv3JecqzyDZn",
+    "GJ55QBZrw7feD4pnBpr7FG9qL3vDxqF6BD47N",
+    "ovBB5NEKbPcbQg7pX7R3TPKr7jgZarcoM63VZ",
+    "Ql55JgBjz8CnwR6BM6jWhN1nW36DLnuwMbdlQ",
+    "EJ559Eeq7PfjW1MBRMqPIlXwMaE56wt4RWL5l",
+    "1Q11l3ZoJvhQbEN5ZNaDF68GPARgqGfpK6wP4",
+    "jvllbXEDpxcbKwnQlngqTj6bLGJm1bF6Mn3az",
+    "xv77rwlNxpcm187bK76ecZLjznGWvjF67rEeN",
+    "qvxxRpwzl7cNk57gR79dT5PyrEQpLysgmpqRJ",
+    "VB55WG4MpninEVk3mkMXhqp7rKg8R7t9mGJEk",
+    "9JAA8NrbklfqdbmxQmzluaJd3pvNQdt4Gdmgm",
+    "AJRRnbND1dfaokMxRMzdfXMEkQVKqEt9jqv5x",
+    "pv335pwrgjcRwXmopmPxcqjz3ygL1ztprPxzW",
+    "eL55vQE96KiowZDNgD9WflPa8rVqeatrdAwko",
+    "aQ55eypnkwh596gxMgnLfk7ErdRJgESZay93X",
+    "6p88gNlAXVu8NEzMqzp5HKbBZPQDgWt8lDNBL"
+   ]
+  },
+  {
+   "account_id": "EJ559Eeq7PfjW1MBRMqPIlyBBKbZ9VtjQZxn5",
+   "average_amount": {
+    "amount": 500
+   },
+   "category": [
+    "Food and Drink",
+    "Restaurants"
+   ],
+   "category_id": "13005000",
+   "description": "Tectra Inc",
+   "first_date": "2024-12-30",
+   "frequency": "MONTHLY",
+   "is_active": true,
+   "is_user_modified": false,
+   "last_amount": {
+    "amount": 500
+   },
+   "last_date": "2026-11-20",
+   "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+   "merchant_name": "",
+   "personal_finance_category": {
+    "confidence_level": "UNKNOWN",
+    "detailed": "FOOD_AND_DRINK_RESTAURANT",
+    "primary": "FOOD_AND_DRINK",
+    "version": "v2"
+   },
+   "predicted_next_date": "2026-12-20",
+   "status": "MATURE",
+   "stream_id": "BJ66RdPVwaf43nb9ebGaSgyeXyG63qswnpBEJ",
+   "transaction_ids": [
+    "Xx558EPLomumyDvaWvLBc1Dpav9J5pib6oRk9",
+    "mvkk5ZylJ4cbPJw19wrzTlpVQGxj4VtgmB5eL",
+    "EJ559Eeq7PfjW1MBRMqPIlXwMaE56wt4RWL87",
+    "1Q11l3ZoJvhQbEN5ZNaDF68GPARgqGfpK6w9J",
+    "jvllbXEDpxcbKwnQlngqTj6bLGJm1bF6Mn3KK",
+    "xv77rwlNxpcm187bK76ecZLjznGWvjF67rEMR",
+    "qvxxRpwzl7cNk57gR79dT5PyrEQpLysgmpqyp",
+    "VB55WG4MpninEVk3mkMXhqp7rKg8R7t9mGJZl",
+    "9JAA8NrbklfqdbmxQmzluaJd3pvNQdt4Gdm9q",
+    "AJRRnbND1dfaokMxRMzdfXMEkQVKqEt9jqvxk",
+    "pv335pwrgjcRwXmopmPxcqjz3ygL1ztprPxQw",
+    "eL55vQE96KiowZDNgD9WflPa8rVqeatrdAw39",
+    "8gkkpVKn65Clx15735WXC8ae3bpwQeFW1DyJL",
+    "MJ557GqalLfpeQXVlXaLc4LR5yQ8BRFLlaoRQ",
+    "PJ55bXzPrgfnqWm6kmPghX1wnvL5Mwtokq4Am",
+    "3MppKw18P6S8vAq5MqoxHkrKbJDQRKSZr4aE8",
+    "l6KKZ5Ew7aF9oaVMpVWvCNgpR4em7pupwPvR1",
+    "DJ558j7loNfPyzMowMlNFo4KrL9D8Kf3wj8Jw",
+    "yweeVzqPdoupleAbkA8vcJNW9Vqr8Wf43VQwz",
+    "W355RgN1JbCdjVmZ9m1LsPRdQKlN6dc69eGjj",
+    "LJ55VyldM1fLrz6xQ6d1HeXMmalgVMIkQZJEw",
+    "7oEEp3qGPwT8pDnKjnxqHXMpLa38EptdlDGpE",
+    "d155waEygquv3Z94Q9yrHBWemGzw7eiJMV3al",
+    "Rq558X37BESrgjknlk7JtP56gDGERNFaqpDgW"
+   ]
+  },
+  {
+   "account_id": "EJ559Eeq7PfjW1MBRMqPIlyBBKbZ9VtjQZxn5",
+   "average_amount": {
+    "amount": 500
+   },
+   "category": [
+    "Travel",
+    "Airlines and Aviation Services"
+   ],
+   "category_id": "22001000",
+   "description": "United Airlines",
+   "first_date": "2025-01-04",
+   "frequency": "MONTHLY",
+   "is_active": true,
+   "is_user_modified": false,
+   "last_amount": {
+    "amount": 500
+   },
+   "last_date": "2026-11-25",
+   "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+   "merchant_name": "United Airlines",
+   "personal_finance_category": {
+    "confidence_level": "UNKNOWN",
+    "detailed": "TRAVEL_FLIGHTS",
+    "primary": "TRAVEL",
+    "version": "v2"
+   },
+   "predicted_next_date": "2026-12-25",
+   "status": "MATURE",
+   "stream_id": "3MppKw18P6S8vAq5MqoxHkrvlrPGx7Sq3jA6K",
+   "transaction_ids": [
+    "6p88gNlAXVu8NEzMqzp5HKVZNwml3Zf89vRQG",
+    "bZJJxQEbp5u1wNJdvJ5PFoEVvlJ3yVfmxAwnG",
+    "8gkkpVKn65Clx15735WXC8ae3bpwQeFW1Dy7a",
+    "MJ557GqalLfpeQXVlXaLc4LR5yQ8BRFLlaoXo",
+    "PJ55bXzPrgfnqWm6kmPghX1wnvL5Mwtokq4Ly",
+    "3MppKw18P6S8vAq5MqoxHkrKbJDQRKSZr4agB",
+    "l6KKZ5Ew7aF9oaVMpVWvCNgpR4em7pupwPvmD",
+    "DJ558j7loNfPyzMowMlNFo4KrL9D8Kf3wj8LZ",
+    "yweeVzqPdoupleAbkA8vcJNW9Vqr8Wf43VQ84",
+    "W355RgN1JbCdjVmZ9m1LsPRdQKlN6dc69eGQV",
+    "LJ55VyldM1fLrz6xQ6d1HeXMmalgVMIkQZJWb",
+    "7oEEp3qGPwT8pDnKjnxqHXMpLa38EptdlDGBy",
+    "go55bZ9RpzTwX76jx6R9C3wbKGzRDbCEVAX7q",
+    "Za55qD7ob9Snj6Zl7Zobh93AEdwpQATeRZjGQ",
+    "NJ55RbK4qpfoAyJ9jJ4pfXexzkV5WxtyjR1Qk",
+    "BJ66RdPVwaf43nb9ebGaSgyr1boLQrf4WmGgA",
+    "kvqqyjEVwdcezPoVZoXKF3DxP9gAMxCLQMboG",
+    "Xx558EPLomumyDvaWvLBc1Dpav9J5pib6oRLX",
+    "mvkk5ZylJ4cbPJw19wrzTlpVQGxj4VtgmB5XZ",
+    "EJ559Eeq7PfjW1MBRMqPIlXwMaE56wt4RWLml",
+    "1Q11l3ZoJvhQbEN5ZNaDF68GPARgqGfpK6wr4",
+    "jvllbXEDpxcbKwnQlngqTj6bLGJm1bF6Mn3Az",
+    "xv77rwlNxpcm187bK76ecZLjznGWvjF67rEBN",
+    "vvPPq9XaB1c7LMQGBQgjfPbKem8z7xFqK6NME"
+   ]
+  },
+  {
+   "account_id": "ovBB5NEKbPcbQg7pX7R3TPbdd4oLpJCX94qe7",
+   "average_amount": {
+    "amount": 89.40000000000003
+   },
+   "category": [
+    "Food and Drink",
+    "Restaurants"
+   ],
+   "category_id": "13005000",
+   "description": "SparkFun",
+   "first_date": "2024-12-16",
+   "frequency": "MONTHLY",
+   "is_active": true,
+   "is_user_modified": false,
+   "last_amount": {
+    "amount": 89.4
+   },
+   "last_date": "2026-12-06",
+   "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+   "merchant_name": "FUN",
+   "personal_finance_category": {
+    "confidence_level": "UNKNOWN",
+    "detailed": "FOOD_AND_DRINK_RESTAURANT",
+    "primary": "FOOD_AND_DRINK",
+    "version": "v2"
+   },
+   "predicted_next_date": "2027-01-06",
+   "status": "MATURE",
+   "stream_id": "wvjjK9E43LcQNJknXkl7FaklDk17WjirjpGwP",
+   "transaction_ids": [
+    "AJRRnbND1dfaokMxRMzdfXMEkQVKqEt9jqvEe",
+    "pv335pwrgjcRwXmopmPxcqjz3ygL1ztprPx3K",
+    "eL55vQE96KiowZDNgD9WflPa8rVqeatrdAw1y",
+    "aQ55eypnkwh596gxMgnLfk7ErdRJgESZay9La",
+    "rvddJyEBqec7vR68L6KafXrLVQAJBLt7P8vge",
+    "5kggoGpW7DUkxDrBZr8LFj6x8AzQgxF5wkDM8",
+    "Rq558X37BESrgjknlk7JtP9gB4AmMgcaleQ38",
+    "nvzz51Eq4Ncbna7Lm75kTXVDrPgJ4DtAe1BNa",
+    "go55bZ9RpzTwX76jx6R9C3wbKGzRDbCEVAXQP",
+    "Za55qD7ob9Snj6Zl7Zobh93AEdwpQATeRZjDg",
+    "W355RgN1JbCdjVmZ9m1LsPRdQKlN6dc69eG78",
+    "LJ55VyldM1fLrz6xQ6d1HeXMmalgVMIkQZJyr",
+    "7oEEp3qGPwT8pDnKjnxqHXMpLa38EptdlDGKb",
+    "d155waEygquv3Z94Q9yrHBWemGzw7eiJMV3xx",
+    "KJ55n9kxRMf1JgorZoxMFEpvj6N5XvIRZdvLd",
+    "wvjjK9E43LcQNJknXkl7FakXVp83LXtPNn65M",
+    "vvPPq9XaB1c7LMQGBQgjfPRepwv3JecqzyDEv",
+    "GJ55QBZrw7feD4pnBpr7FG9qL3vDxqF6BD4QL",
+    "ovBB5NEKbPcbQg7pX7R3TPKr7jgZarcoM63zj",
+    "Ql55JgBjz8CnwR6BM6jWhN1nW36DLnuwMbdJm",
+    "41oorjLE6Xu8wDK1zKLPHXQ3xEVWo3tJrGxZA",
+    "zvQQmxKjJgcX3e5Br5EZCKQNX9MlDNfl7kGzx",
+    "JJ55ERL3kZfMXKA74A3ZfQlxG5zLaxhB4zLmN",
+    "6p88gNlAXVu8NEzMqzp5HKVZNwml3Zf89vR4x",
+    "GJ55QBZrw7feD4pnBpr7FG8QqdkMAPi6pMmgz"
+   ]
+  },
+  {
+   "account_id": "EJ559Eeq7PfjW1MBRMqPIlyBBKbZ9VtjQZxn5",
+   "average_amount": {
+    "amount": 78.5
+   },
+   "category": [
+    "Recreation",
+    "Gyms and Fitness Centers"
+   ],
+   "category_id": "17018000",
+   "description": "Touchstone Climbing",
+   "first_date": "2024-12-18",
+   "frequency": "MONTHLY",
+   "is_active": true,
+   "is_user_modified": false,
+   "last_amount": {
+    "amount": 78.5
+   },
+   "last_date": "2026-12-08",
+   "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+   "merchant_name": "Touchstone Climbing",
+   "personal_finance_category": {
+    "confidence_level": "UNKNOWN",
+    "detailed": "PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS",
+    "primary": "PERSONAL_CARE",
+    "version": "v2"
+   },
+   "predicted_next_date": "2027-01-08",
+   "status": "MATURE",
+   "stream_id": "qvxxRpwzl7cNk57gR79dT5PxVPJdZ4HdkjEGL",
+   "transaction_ids": [
+    "5kggoGpW7DUkxDrBZr8LFj6x8AzQgxF5wkDXL",
+    "Rq558X37BESrgjknlk7JtP9gB4AmMgcaleQNG",
+    "nvzz51Eq4Ncbna7Lm75kTXVDrPgJ4DtAe1B9P",
+    "go55bZ9RpzTwX76jx6R9C3wbKGzRDbCEVAXNV",
+    "Za55qD7ob9Snj6Zl7Zobh93AEdwpQATeRZja6",
+    "NJ55RbK4qpfoAyJ9jJ4pfXexzkV5WxtyjR18Q",
+    "BJ66RdPVwaf43nb9ebGaSgyr1boLQrf4WmGvr",
+    "kvqqyjEVwdcezPoVZoXKF3DxP9gAMxCLQMb14",
+    "Xx558EPLomumyDvaWvLBc1Dpav9J5pib6oRv9",
+    "mvkk5ZylJ4cbPJw19wrzTlpVQGxj4VtgmB5QL",
+    "EJ559Eeq7PfjW1MBRMqPIlXwMaE56wt4RWL57",
+    "1Q11l3ZoJvhQbEN5ZNaDF68GPARgqGfpK6wPJ",
+    "jvllbXEDpxcbKwnQlngqTj6bLGJm1bF6Mn3RK",
+    "ovBB5NEKbPcbQg7pX7R3TPKr7jgZarcoM63Vn",
+    "Ql55JgBjz8CnwR6BM6jWhN1nW36DLnuwMbdDb",
+    "41oorjLE6Xu8wDK1zKLPHXQ3xEVWo3tJrGxLW",
+    "zvQQmxKjJgcX3e5Br5EZCKQNX9MlDNfl7kGQ3",
+    "JJ55ERL3kZfMXKA74A3ZfQlxG5zLaxhB4zLkG",
+    "6p88gNlAXVu8NEzMqzp5HKVZNwml3Zf89vRe6",
+    "bZJJxQEbp5u1wNJdvJ5PFoEVvlJ3yVfmxAw7b",
+    "8gkkpVKn65Clx15735WXC8ae3bpwQeFW1Dy8L",
+    "MJ557GqalLfpeQXVlXaLc4LR5yQ8BRFLlao1Q",
+    "PJ55bXzPrgfnqWm6kmPghX1wnvL5Mwtokq4vm",
+    "3MppKw18P6S8vAq5MqoxHkrKbJDQRKSZr4aR8",
+    "9JAA8NrbklfqdbmxQmzluaA9d6XVnLi4vxApj"
+   ]
+  },
+  {
+   "account_id": "go55bZ9RpzTwX76jx6R9C3VoolqydEUlDj8p1",
+   "average_amount": {
+    "amount": 25
+   },
+   "category": [
+    "Payment",
+    "Credit Card"
+   ],
+   "category_id": "16001000",
+   "description": "CREDIT CARD 3333 PAYMENT *//",
+   "first_date": "2024-12-20",
+   "frequency": "MONTHLY",
+   "is_active": true,
+   "is_user_modified": false,
+   "last_amount": {
+    "amount": 25
+   },
+   "last_date": "2026-12-10",
+   "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+   "merchant_name": "",
+   "personal_finance_category": {
+    "confidence_level": "UNKNOWN",
+    "detailed": "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT",
+    "primary": "LOAN_PAYMENTS",
+    "version": "v2"
+   },
+   "predicted_next_date": "2027-01-10",
+   "status": "MATURE",
+   "stream_id": "l6KKZ5Ew7aF9oaVMpVWvCNgnwgx6jXiZ8q4QJ",
+   "transaction_ids": [
+    "Za55qD7ob9Snj6Zl7Zobh93AEdwpQATeRZjXQ",
+    "eL55vQE96KiowZDNgD9WflPa8rVqeatrdAw5o",
+    "jvllbXEDpxcbKwnQlngqTj6bLGJm1bF6Mn3Lz",
+    "W355RgN1JbCdjVmZ9m1LsPRdQKlN6dc69eG1q",
+    "8gkkpVKn65Clx15735WXC8ae3bpwQeFW1DyLN",
+    "ovBB5NEKbPcbQg7pX7R3TPKr7jgZarcoM637r",
+    "LJ55VyldM1fLrz6xQ6d1HeXMmalgVMIkQZJpl",
+    "MJ557GqalLfpeQXVlXaLc4LR5yQ8BRFLlaoPL",
+    "Ql55JgBjz8CnwR6BM6jWhN1nW36DLnuwMbd7k",
+    "7oEEp3qGPwT8pDnKjnxqHXMpLa38EptdlDGnz",
+    "PJ55bXzPrgfnqWm6kmPghX1wnvL5Mwtokq4WR",
+    "41oorjLE6Xu8wDK1zKLPHXQ3xEVWo3tJrGxA5",
+    "d155waEygquv3Z94Q9yrHBWemGzw7eiJMV3Qb",
+    "3MppKw18P6S8vAq5MqoxHkrKbJDQRKSZr4anp",
+    "zvQQmxKjJgcX3e5Br5EZCKQNX9MlDNfl7kGLG",
+    "KJ55n9kxRMf1JgorZoxMFEpvj6N5XvIRZdvAX",
+    "l6KKZ5Ew7aF9oaVMpVWvCNgpR4em7pupwPvdg",
+    "JJ55ERL3kZfMXKA74A3ZfQlxG5zLaxhB4zLge",
+    "wvjjK9E43LcQNJknXkl7FakXVp83LXtPNn6oV",
+    "DJ558j7loNfPyzMowMlNFo4KrL9D8Kf3wj8ax",
+    "6p88gNlAXVu8NEzMqzp5HKVZNwml3Zf89vRXy",
+    "vvPPq9XaB1c7LMQGBQgjfPRepwv3JecqzyDkN",
+    "yweeVzqPdoupleAbkA8vcJNW9Vqr8Wf43VQeN",
+    "bZJJxQEbp5u1wNJdvJ5PFoEVvlJ3yVfmxAwQM",
+    "bZJJxQEbp5u1wNJdvJ5PFoxPVpMe5KUmkbapD"
+   ]
+  }
+ ],
+ "personal_finance_category_version": "v2",
+ "request_id": "c6ee0d1aab55a9d",
+ "updated_datetime": "2026-12-15T03:55:49Z"
+}

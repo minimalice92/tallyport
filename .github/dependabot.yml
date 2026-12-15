@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Monthly update pull requests; each must pass CI and the Sandbox suite before merge.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: pip
+    directory: /requirements
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
