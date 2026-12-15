@@ -1,0 +1,344 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Backup, restore and retention against the fixture database and a fake store
+(rules 10 and 16, F11, F31, review R4)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from tallyport.backup import (
+    BackupCorrupt,
+    BackupTooNew,
+    PassphraseMissing,
+    RestoreBusy,
+    SqlBackupService,
+    WrongPassphrase,
+)
+from tallyport.backup import format as fmt
+from tallyport.branding import identity
+from tallyport.contracts.platform import SecretUnavailable
+from tallyport.contracts.services import BACKUP_FORMAT_VERSION, BackupService
+from tallyport.secrets.scrubber import default_scrubber
+from tallyport.storage import cipher, migrations
+from tallyport.storage.keys import load_key
+from tallyport.testing.fakes import MemorySecretStore
+from tests.backup.helpers import (
+    FIXTURE_PASSPHRASE,
+    ITEMS_WITH_TOKENS,
+    fake_token,
+    make_db,
+    make_service,
+    make_store,
+)
+
+IDENT = identity()
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Path:
+    return make_db(tmp_path / "pc1" / "live.db")
+
+
+@pytest.fixture
+def store() -> MemorySecretStore:
+    return make_store()
+
+
+@pytest.fixture
+def service(store: MemorySecretStore, db: Path) -> SqlBackupService:
+    return make_service(store, db)
+
+
+def counts(path: Path, key: bytes) -> dict[str, int]:
+    conn = cipher.open_encrypted(path, key, read_only=True)
+    try:
+        return {
+            t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+            for t in ("items", "accounts", "transactions", "catalog")
+        }
+    finally:
+        conn.close()
+
+
+def rewrite_member(path: Path, name: str, data: bytes) -> None:
+    with zipfile.ZipFile(path) as z:
+        members = {n: z.read(n) for n in z.namelist()}
+    members[name] = data
+    with zipfile.ZipFile(path, "w") as z:
+        for n, d in members.items():
+            z.writestr(n, d)
+
+
+def test_implements_contract(service: SqlBackupService) -> None:
+    assert isinstance(service, BackupService)
+
+
+def test_back_up_records_versions_and_connections(
+    service: SqlBackupService, tmp_path: Path
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    assert info.path.is_file()
+    assert fmt.name_pattern(IDENT).fullmatch(info.path.name)
+    assert info.format_version == BACKUP_FORMAT_VERSION
+    assert info.schema_version == int(migrations.LATEST)
+    assert info.app_version == "1.0.0-test"
+    assert info.item_count == len(ITEMS_WITH_TOKENS)  # the archived item has no token
+    assert service.list_backups(tmp_path / "backups") == [info]
+    assert not list((tmp_path / "backups").glob("bk-*"))  # staging removed
+
+
+def test_backup_holds_no_plain_text(service: SqlBackupService, tmp_path: Path) -> None:
+    info = service.back_up(tmp_path / "backups")
+    raw = info.path.read_bytes()
+    with zipfile.ZipFile(info.path) as z:
+        raw += b"".join(z.read(n) for n in z.namelist())
+    for needle in [fake_token(i) for i in ITEMS_WITH_TOKENS] + [
+        FIXTURE_PASSPHRASE,
+        "First Platypus Bank",
+        "item_platypus",
+        "SQLite format 3",
+        cipher.KEY_BYTES * "7a",
+    ]:
+        assert needle.encode() not in raw, needle
+        assert needle.encode("utf-16-le") not in raw, needle
+
+
+def test_restore_on_second_pc_brings_back_every_connection(
+    service: SqlBackupService, db: Path, tmp_path: Path
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    before = counts(db, bytes.fromhex("7a" * 32))
+
+    new_store = MemorySecretStore()  # a new PC: no key, no tokens, no passphrase
+    new_db = tmp_path / "pc2" / "data" / "live.db"
+    restored = make_service(new_store, new_db).restore(info.path, FIXTURE_PASSPHRASE)
+
+    assert restored.item_count == len(ITEMS_WITH_TOKENS)
+    for item_id in ITEMS_WITH_TOKENS:
+        assert new_store.get(IDENT.cred_item(item_id)) == fake_token(item_id)
+    assert new_store.get(IDENT.cred_backup_passphrase) == FIXTURE_PASSPHRASE
+    key = load_key(new_store, IDENT)
+    assert key is not None and key != bytes.fromhex("7a" * 32)
+    assert counts(new_db, key) == before
+    # A single file: no WAL left behind to confuse the next open.
+    assert not Path(f"{new_db}-wal").exists()
+
+
+def test_restore_registers_passphrase_and_tokens_with_scrubber(
+    service: SqlBackupService, tmp_path: Path
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    make_service(MemorySecretStore(), tmp_path / "pc2" / "x.db").restore(
+        info.path, FIXTURE_PASSPHRASE
+    )
+    scrubbed = default_scrubber().scrub(f"oops {FIXTURE_PASSPHRASE} {fake_token('item_tartan')}")
+    assert FIXTURE_PASSPHRASE not in scrubbed
+    assert fake_token("item_tartan") not in scrubbed
+
+
+def test_wrong_passphrase_changes_nothing(service: SqlBackupService, tmp_path: Path) -> None:
+    info = service.back_up(tmp_path / "backups")
+    new_store = MemorySecretStore()
+    new_db = tmp_path / "pc2" / "live.db"
+    with pytest.raises(WrongPassphrase) as err:
+        make_service(new_store, new_db).restore(info.path, "not the right passphrase")
+    assert "not the right" not in str(err.value)
+    assert new_store.values == {}
+    assert not new_db.exists()
+
+
+def test_restore_over_existing_database_keeps_it_aside(
+    service: SqlBackupService, store: MemorySecretStore, db: Path, tmp_path: Path
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    key = bytes.fromhex("7a" * 32)
+    conn = cipher.open_encrypted(db, key)
+    conn.execute("DELETE FROM category_overrides")
+    conn.close()
+
+    service.restore(info.path, FIXTURE_PASSPHRASE)
+
+    assert load_key(store, IDENT) == key  # the stored key is kept
+    aside = list(db.parent.glob(db.name + fmt_before()))
+    assert len(aside) == 1
+    assert counts(aside[0], key)["transactions"] == counts(db, key)["transactions"]
+    restored = cipher.open_encrypted(db, key, read_only=True)
+    assert restored.execute("SELECT COUNT(*) FROM category_overrides").fetchone()[0] > 0
+    restored.close()
+
+
+def fmt_before() -> str:
+    from tallyport.backup.service import BEFORE_RESTORE
+
+    return BEFORE_RESTORE + "*"
+
+
+class LockedKeyStore(MemorySecretStore):
+    """The database key exists but can't be read (admin password reset, F31)."""
+
+    def get(self, target: str) -> str | None:
+        if target == IDENT.cred_db_key and target in self.values:
+            raise SecretUnavailable("fake: unreadable")
+        return super().get(target)
+
+
+def test_recovery_restore_replaces_unreadable_key(
+    service: SqlBackupService, db: Path, tmp_path: Path
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    locked = LockedKeyStore({IDENT.cred_db_key: "00" * 32})
+    make_service(locked, db).restore(info.path, FIXTURE_PASSPHRASE)
+    new_key = bytes.fromhex(locked.values[IDENT.cred_db_key])
+    assert new_key != bytes(32)
+    assert counts(db, new_key)["items"] == 4
+    assert locked.values[IDENT.cred_item("item_tartan")] == fake_token("item_tartan")
+
+
+def test_restore_refuses_while_database_is_open(
+    service: SqlBackupService, db: Path, tmp_path: Path
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    holder = open(db, "rb")  # noqa: SIM115 (held open on purpose)
+    try:
+        with pytest.raises(RestoreBusy):
+            service.restore(info.path, FIXTURE_PASSPHRASE)
+    finally:
+        holder.close()
+    assert not list(db.parent.glob(db.name + fmt_before()))
+    assert counts(db, bytes.fromhex("7a" * 32))["items"] == 4
+
+
+def test_back_up_needs_a_passphrase(db: Path, tmp_path: Path) -> None:
+    with pytest.raises(PassphraseMissing):
+        make_service(make_store(passphrase=None), db).back_up(tmp_path / "b")
+    assert not list((tmp_path / "b").glob("*"))
+
+
+def test_unreadable_token_fails_the_backup(db: Path, tmp_path: Path) -> None:
+    class BrokenTokens(MemorySecretStore):
+        def get(self, target: str) -> str | None:
+            if target == IDENT.cred_item("item_tartan"):
+                raise SecretUnavailable("fake: unreadable")
+            return super().get(target)
+
+    store = BrokenTokens(make_store().values)
+    with pytest.raises(SecretUnavailable):
+        make_service(store, db).back_up(tmp_path / "b")
+    assert list((tmp_path / "b").iterdir()) == []
+
+
+def test_damaged_backups_are_refused(service: SqlBackupService, tmp_path: Path) -> None:
+    info = service.back_up(tmp_path / "backups")
+    target = make_service(MemorySecretStore(), tmp_path / "pc2" / "x.db")
+
+    truncated = tmp_path / "truncated.zip"
+    truncated.write_bytes(info.path.read_bytes()[:5000])
+    with pytest.raises(BackupCorrupt):
+        target.restore(truncated, FIXTURE_PASSPHRASE)
+
+    flipped = tmp_path / "flipped.zip"
+    flipped.write_bytes(info.path.read_bytes())
+    with zipfile.ZipFile(info.path) as z:
+        data = bytearray(z.read(fmt.DATABASE))
+    data[9000] ^= 0xFF
+    rewrite_member(flipped, fmt.DATABASE, bytes(data))
+    with pytest.raises(BackupCorrupt):
+        target.restore(flipped, FIXTURE_PASSPHRASE)
+
+
+def test_tampered_manifest_is_refused(service: SqlBackupService, tmp_path: Path) -> None:
+    info = service.back_up(tmp_path / "backups")
+    with zipfile.ZipFile(info.path) as z:
+        manifest = json.loads(z.read(fmt.MANIFEST))
+    manifest["app_version"] = "9.9.9"
+    rewrite_member(info.path, fmt.MANIFEST, json.dumps(manifest).encode())
+    with pytest.raises(BackupCorrupt):
+        make_service(MemorySecretStore(), tmp_path / "pc2" / "x.db").restore(
+            info.path, FIXTURE_PASSPHRASE
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error"),
+    [
+        ("format_version", BACKUP_FORMAT_VERSION + 1, BackupTooNew),
+        ("schema_version", int(migrations.LATEST) + 1, BackupTooNew),
+        ("kdf", {"name": "scrypt", "log2_n": 30, "r": 8, "p": 1, "salt": "00" * 16}, BackupCorrupt),
+        ("kdf", {"name": "argon9"}, BackupCorrupt),
+        ("created_at", "yesterday", BackupCorrupt),
+    ],
+)
+def test_manifest_limits(
+    service: SqlBackupService, tmp_path: Path, field: str, value: object, error: type
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    with zipfile.ZipFile(info.path) as z:
+        manifest = json.loads(z.read(fmt.MANIFEST))
+    manifest[field] = value
+    rewrite_member(info.path, fmt.MANIFEST, json.dumps(manifest).encode())
+    with pytest.raises(error):
+        make_service(MemorySecretStore(), tmp_path / "pc2" / "x.db").restore(
+            info.path, FIXTURE_PASSPHRASE
+        )
+
+
+def test_verify(service: SqlBackupService, tmp_path: Path) -> None:
+    info = service.back_up(tmp_path / "backups")
+    assert service.verify(info.path, FIXTURE_PASSPHRASE) == info
+    with pytest.raises(WrongPassphrase):
+        service.verify(info.path, "another passphrase entirely")
+
+
+def test_list_skips_unreadable_and_foreign_files(service: SqlBackupService, tmp_path: Path) -> None:
+    folder = tmp_path / "backups"
+    info = service.back_up(folder)
+    (folder / fmt.backup_name(IDENT, dt.datetime(2020, 1, 1, tzinfo=dt.UTC))).write_bytes(b"junk")
+    (folder / "holiday-photos.zip").write_bytes(b"not ours")
+    assert service.list_backups(folder) == [info]
+    assert service.list_backups(tmp_path / "missing") == []
+
+
+def test_same_second_backups_get_distinct_names(
+    db: Path, store: MemorySecretStore, tmp_path: Path
+) -> None:
+    fixed = dt.datetime(2026, 12, 2, 6, 0, tzinfo=dt.UTC)
+    svc = make_service(store, db, clock=lambda: fixed)
+    a = svc.back_up(tmp_path / "b")
+    b = svc.back_up(tmp_path / "b")
+    assert a.path != b.path
+    assert [i.path for i in svc.list_backups(tmp_path / "b")] == [b.path, a.path]
+
+
+# --- Retention ---------------------------------------------------------------------
+
+
+def test_prune_keeps_newest(service: SqlBackupService, tmp_path: Path) -> None:
+    folder = tmp_path / "backups"
+    made = [service.back_up(folder).path for _ in range(5)]
+    other = folder / "notes.txt"
+    other.write_text("keep me")
+    deleted = service.prune(folder, 2)
+    assert sorted(deleted) == sorted(made[:3])
+    assert sorted(p for p in folder.iterdir()) == sorted([*made[3:], other])
+
+
+def test_prune_never_deletes_newest_good_backup(service: SqlBackupService, tmp_path: Path) -> None:
+    folder = tmp_path / "backups"
+    made = [service.back_up(folder).path for _ in range(4)]
+    for path in made[2:]:  # the two newest are damaged
+        path.write_bytes(path.read_bytes()[:-100])
+    deleted = service.prune(folder, 2)
+    assert deleted == [made[0]]
+    assert made[1].exists()
+
+
+def test_prune_keeps_at_least_one(service: SqlBackupService, tmp_path: Path) -> None:
+    folder = tmp_path / "backups"
+    made = [service.back_up(folder).path for _ in range(2)]
+    assert service.prune(folder, 0) == [made[0]]
+    assert service.prune(tmp_path / "missing", 3) == []
