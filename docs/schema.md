@@ -38,6 +38,8 @@ Daily balance per account, continuous across Replace a connection.
 | Column | Type | Description | Unit | Sign | Example |
 |---|---|---|---|---|---|
 | `account_key` | TEXT | Stable account key. |  |  | acct_3f9c2a71b0d4 |
+| `account_nickname` | TEXT | Account nickname. |  |  | Everyday checking |
+| `account_group` | TEXT | Account group. |  |  | Personal |
 | `as_of_date` | TEXT | Date. |  |  |  |
 | `current_minor` | INTEGER | Current balance; for credit and loans, the amount owed. | minor units | Plaid's sign: positive = owed | -1234 |
 | `current` | TEXT | Current balance; for credit and loans, the amount owed. Exact decimal text. | currency units | Plaid's sign: positive = owed | -12.34 |
@@ -91,7 +93,7 @@ Latest statement, minimum payment and due date per credit card (F7).
 | `last_payment_amount` | TEXT | Last payment. Exact decimal text. | currency units | positive = paid | -12.34 |
 | `last_payment_date` | TEXT | Last payment date. |  |  |  |
 | `is_overdue` | INTEGER | 1 if overdue. |  |  |  |
-| `purchase_apr_bp` | INTEGER | Purchase APR. | basis points |  |  |
+| `purchase_apr_percent` | TEXT | Purchase APR, exact decimal text. | percent per year |  |  |
 | `currency` | TEXT | Currency code; totals never mix currencies. |  |  | USD |
 | `currency_exponent` | INTEGER | Decimal places of the minor unit. |  |  | 2 |
 | `source` | TEXT | Where the row came from; always plaid in this release. Values: plaid,manual. |  |  | plaid |
@@ -136,7 +138,7 @@ Latest loan details per loan account, with the current balance.
 | `loan_type` | TEXT | Loan type. |  |  |  |
 | `balance_minor` | INTEGER | Current balance owed. | minor units | Plaid's sign: positive = owed | -1234 |
 | `balance` | TEXT | Current balance owed. Exact decimal text. | currency units | Plaid's sign: positive = owed | -12.34 |
-| `interest_rate_bp` | INTEGER | Interest rate. | basis points |  |  |
+| `interest_rate_percent` | TEXT | Interest rate, exact decimal text. | percent per year |  |  |
 | `next_payment_due_date` | TEXT | Next due date. |  |  |  |
 | `next_payment_amount_minor` | INTEGER | Next payment. | minor units | Plaid's sign: positive = owed | -1234 |
 | `next_payment_amount` | TEXT | Next payment. Exact decimal text. | currency units | Plaid's sign: positive = owed | -12.34 |
@@ -214,6 +216,44 @@ Active recurring charges and income with the next expected date, in human sign. 
 | `currency_exponent` | INTEGER | Decimal places of the minor unit. |  |  | 2 |
 | `source` | TEXT | Where the row came from; always plaid in this release. Values: plaid,manual. |  |  | plaid |
 
+### `v_recurring_history`
+
+Every recorded change to a recurring stream (price, frequency, status), in human sign, so consumers can report price changes. Newest last per stream.
+
+| Column | Type | Description | Unit | Sign | Example |
+|---|---|---|---|---|---|
+| `stream_id` | TEXT | Plaid stream_id. |  |  |  |
+| `account_key` | TEXT | Stable account key. |  |  | acct_3f9c2a71b0d4 |
+| `account_nickname` | TEXT | Account nickname. |  |  | Everyday checking |
+| `account_group` | TEXT | Account group. |  |  | Personal |
+| `merchant` | TEXT | Merchant. |  |  |  |
+| `seen_at` | TEXT | UTC time the change was seen. |  |  |  |
+| `run_id` | INTEGER | Run that saw it. |  |  |  |
+| `average_amount_minor` | INTEGER | Average amount then. | minor units | human sign: money out negative | -1234 |
+| `average_amount` | TEXT | Average amount then. Exact decimal text. | currency units | human sign: money out negative | -12.34 |
+| `last_amount_minor` | INTEGER | Last amount then. | minor units | human sign: money out negative | -1234 |
+| `last_amount` | TEXT | Last amount then. Exact decimal text. | currency units | human sign: money out negative | -12.34 |
+| `frequency` | TEXT | Frequency then. |  |  |  |
+| `status` | TEXT | Plaid status then. |  |  |  |
+| `is_active` | INTEGER | 1 if active then. |  |  |  |
+| `predicted_next_date` | TEXT | Prediction then. |  |  |  |
+| `currency` | TEXT | Currency code; totals never mix currencies. |  |  | USD |
+| `currency_exponent` | INTEGER | Decimal places of the minor unit. |  |  | 2 |
+| `source` | TEXT | Where the row came from; always plaid in this release. Values: plaid,manual. |  |  | plaid |
+
+### `v_resync_markers`
+
+Read with v_transaction_changes (F21): each marker newer than the last one you read means re-read that account (or, with no account_key, everything) in full, because what the views show changed without a sync stamping the rows.
+
+| Column | Type | Description | Unit | Sign | Example |
+|---|---|---|---|---|---|
+| `seq` | INTEGER | Increasing marker number. |  |  |  |
+| `created_at` | TEXT | UTC time. |  |  |  |
+| `reason` | TEXT | Why. Values: replace,exclude,include,category_override,nickname,group,rebuild. |  |  |  |
+| `account_key` | TEXT | Account to re-read; NULL means all. |  |  |  |
+| `run_id` | INTEGER | Run that wrote it, if the worker did. |  |  |  |
+| `source` | TEXT | Where the row came from; always plaid in this release. Values: plaid,manual. |  |  | plaid |
+
 ### `v_spending`
 
 Posted outflows, positive amounts. Card payments and transfers are left out when the other side is in an account of the same group (same currency and amount, within 3 days); a transfer to another group counts as spending for the sending group.
@@ -222,6 +262,7 @@ Posted outflows, positive amounts. Card payments and transfers are left out when
 |---|---|---|---|---|---|
 | `transaction_id` | TEXT | Plaid transaction_id. |  |  |  |
 | `account_key` | TEXT | Stable account key. |  |  | acct_3f9c2a71b0d4 |
+| `account_nickname` | TEXT | Account nickname. |  |  | Everyday checking |
 | `account_group` | TEXT | Account group. |  |  | Personal |
 | `date` | TEXT | Date. |  |  |  |
 | `month` | TEXT | YYYY-MM. |  |  | 2026-11 |
@@ -244,6 +285,7 @@ Data age and health per bank connection, plus one overall row (F22). Consumers s
 | `scope` | TEXT | bank or overall. Values: bank,overall. |  |  |  |
 | `connection_id` | TEXT | Plaid item_id; NULL on the overall row. |  |  |  |
 | `bank` | TEXT | Bank name. |  |  | First Platypus Bank |
+| `connection_name` | TEXT | The user's name for the connection, else the bank's name. |  |  | Family login |
 | `health` | TEXT | Health. Values: ok,login_required,needs_action,error,disconnected,removed,archived. |  |  |  |
 | `error_code` | TEXT | Plaid error_code. |  |  |  |
 | `data_as_of` | TEXT | UTC time of the last committed sync (overall: the oldest bank). |  |  |  |
@@ -251,12 +293,12 @@ Data age and health per bank connection, plus one overall row (F22). Consumers s
 | `consent_expires_at` | TEXT | Consent expiry, if any. |  |  |  |
 | `history_complete` | INTEGER | 1 once Plaid has loaded the full history. |  |  |  |
 | `needs_action` | INTEGER | 1 if the user must act (re-login and similar). |  |  |  |
-| `connections_used` | INTEGER | Production connections ever linked (overall row only); the Trial allows 10 for good. |  |  |  |
+| `connections_used` | INTEGER | Production connections ever linked, archived and removed ones included (overall row only). The limit itself comes from the connection provider. |  |  |  |
 | `source` | TEXT | Where the row came from; always plaid in this release. Values: plaid,manual. |  |  | plaid |
 
 ### `v_transaction_changes`
 
-Change feed (F21): fetch rows with run_id greater than the last run you read. Removals, including pending transactions that posted, appear as `removed`.
+Change feed (F21): fetch rows with run_id greater than the last run you read, and check v_resync_markers for accounts to re-read in full (Replace, exclusion, overrides, renames). Removals, including pending transactions that posted, appear as `removed`.
 
 | Column | Type | Description | Unit | Sign | Example |
 |---|---|---|---|---|---|
@@ -408,6 +450,16 @@ Readable category names, built from the category codes themselves (Plaid's CSV i
 | `description` | TEXT | What the category covers, if known. |  |  |  |
 | `primary_display_name` | TEXT | Readable primary name. |  |  | Food and drink |
 
+### `connection_settings`
+
+User's name for each bank connection, so two logins at the same bank are told apart in progress, status and messages. Written by: user.
+
+| Column | Type | Description | Unit | Sign | Example |
+|---|---|---|---|---|---|
+| `item_id` | TEXT | The bank connection. |  |  |  |
+| `nickname` | TEXT | User's name for the connection. |  |  | Family login |
+| `updated_at` | TEXT | UTC time. |  |  |  |
+
 ### `investment_holdings`
 
 Positions per account and security, one snapshot per day (F24). Written by: sync.
@@ -512,7 +564,7 @@ Credit card statements and payments, a snapshot when any value changes (F7). Wri
 | `last_payment_amount_minor` | INTEGER | Last payment. | minor units of `currency` | positive = paid | 12345 |
 | `last_payment_date` | TEXT | Last payment date. |  |  |  |
 | `is_overdue` | INTEGER | 1 if overdue; NULL if unknown. |  |  |  |
-| `purchase_apr_bp` | INTEGER | Purchase APR. | basis points (1/100 of a percent) |  | 2499 |
+| `purchase_apr_percent` | TEXT | Purchase APR, exact decimal text as Plaid sent it. | percent per year |  | 24.99 |
 | `aprs_json` | TEXT | All APRs as Plaid sent them. |  |  |  |
 | `currency` | TEXT | ISO 4217 code, or Plaid's unofficial code (e.g. crypto). |  |  | USD |
 | `currency_exponent` | INTEGER | Decimal places of the minor unit (USD 2, JPY 0, unofficial 8). |  |  | 2 |
@@ -531,7 +583,7 @@ Student, mortgage and other loans, where the lender supports Plaid Liabilities. 
 | `as_of_date` | TEXT | Local date of the snapshot. |  |  |  |
 | `loan_type` | TEXT | Loan type. Values: student,mortgage,auto,personal,home_equity,other. |  |  |  |
 | `origination_principal_minor` | INTEGER | Original principal. | minor units of `currency` | positive = owed | 12345 |
-| `interest_rate_bp` | INTEGER | Interest rate. | basis points |  | 625 |
+| `interest_rate_percent` | TEXT | Interest rate, exact decimal text as Plaid sent it. | percent per year |  | 6.125 |
 | `next_payment_due_date` | TEXT | Next due date. |  |  |  |
 | `next_payment_amount_minor` | INTEGER | Next payment amount. | minor units of `currency` | positive = owed | 12345 |
 | `last_payment_amount_minor` | INTEGER | Last payment. | minor units of `currency` | positive = paid | 12345 |
@@ -629,6 +681,18 @@ Recurring inflows and outflows Plaid detects (F6). Written by: sync.
 | `plaid_api_version` | TEXT | Plaid API version that produced plaid_json (rule 12). |  |  | 2020-09-14 |
 | `added_run_id` | INTEGER | sync_runs.run_id that first wrote this row (F21). |  |  |  |
 | `changed_run_id` | INTEGER | sync_runs.run_id that last changed this row (F21). |  |  |  |
+
+### `resync_markers`
+
+Tells change-feed consumers (F21) to re-read accounts in full: written when what the views show changes without a sync stamping the rows (Replace a connection, an account excluded or included, category overrides, nickname or group edits). Written by: shared.
+
+| Column | Type | Description | Unit | Sign | Example |
+|---|---|---|---|---|---|
+| `seq` | INTEGER | Increasing marker number; consumers remember the last read. |  |  |  |
+| `created_at` | TEXT | UTC time. |  |  |  |
+| `reason` | TEXT | Why. Values: replace,exclude,include,category_override,nickname,group,rebuild. |  |  |  |
+| `account_key` | TEXT | Account to re-read; NULL means every account. |  |  |  |
+| `run_id` | INTEGER | Run that wrote it (worker), or NULL (tray). |  |  |  |
 
 ### `schema_drift`
 

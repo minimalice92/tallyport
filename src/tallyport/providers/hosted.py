@@ -58,6 +58,9 @@ class HostedProvider:
     def exchange_public_token(self, public_token: str) -> Exchange:
         self._unavailable("/item/public_token/exchange")
 
+    def poll_link(self, token: LinkToken) -> Exchange | None:
+        self._unavailable("/link/sessions")
+
     def get_item(self, access_token: str) -> RawResponse:
         self._unavailable("/item/get")
 

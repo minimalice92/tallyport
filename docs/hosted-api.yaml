@@ -9,8 +9,9 @@ info:
   version: 0.1.0
   description: >
     The service holds the Plaid keys and access tokens. The app keeps a per-install
-    service token in Credential Manager and refers to bank connections by item_id.
-    Read-only: no endpoint moves money.
+    service token in Credential Manager, and for each bank connection an opaque
+    connection handle (returned when a Link session completes) in place of a Plaid
+    access token; paths use the item_id. Read-only: no endpoint moves money.
 servers:
   - url: https://example.invalid/v1
 security:
@@ -93,6 +94,28 @@ paths:
                   hosted_link_url: {type: string}
                   link_token: {type: string}
                   expires_at: {type: string, format: date-time}
+        default: {$ref: "#/components/responses/Failed"}
+  /link/sessions/{link_token}:
+    get:
+      operationId: pollLinkSession
+      description: >
+        ConnectionProvider.poll_link. "pending" until the user finishes Hosted Link;
+        "complete" carries the new connection (the service has already exchanged the
+        public token); "abandoned" or "expired" end it with no connection.
+      parameters:
+        - {name: link_token, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Session state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state: {type: string, enum: [pending, complete, abandoned, expired]}
+                  item_id: {type: string}
+                  connection_handle: {type: string, description: "Stored like an access token; opaque."}
         default: {$ref: "#/components/responses/Failed"}
   /items/{item_id}:
     parameters: [{$ref: "#/components/parameters/ItemId"}]

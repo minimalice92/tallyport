@@ -127,3 +127,25 @@ def test_exit_codes_are_unique_and_status_serialises() -> None:
     assert len(codes) == len(set(codes))
     assert worker.ExitCode.OK == 0
     assert json.loads(worker.CancelRequest(run_id=1, requested_at="x").to_json())["run_id"] == 1
+
+
+def test_progress_banks_and_replace_matches_round_trip() -> None:
+    p = worker.Progress(
+        run_id=1,
+        percent=10.0,
+        phase="fresh",
+        bank=None,
+        step=None,
+        seconds_remaining=None,
+        cancel_requested=False,
+        banks=[worker.BankProgress("item_a", "Family login", "step.transactions", 40.0)],
+    )
+    back = worker.parse_progress(p.to_json())
+    assert back is not None
+    assert back.banks[0].connection_id == "item_a"
+    status = worker.WorkerStatus(
+        command=worker.Command.REPLACE,
+        exit_code=0,
+        account_matches=[worker.AccountMatch("acct_1", "acc_new", "Plaid Checking", "0000", 95)],
+    )
+    assert json.loads(status.to_json())["account_matches"][0]["score"] == 95

@@ -29,7 +29,12 @@ class Command(StrEnum):
     LINK = "link"  # --status-file F : new bank via local Link page; exchange first (rule 17)
     RELOGIN = "relogin"  # --item ID --status-file F : update mode
     UPDATE_ACCOUNTS = "update-accounts"  # --item ID --status-file F : account selection (F25)
-    REPLACE = "replace"  # --old-item ID --status-file F : link again, match accounts (F38)
+    # Replace a connection (F38) runs in two phases, because the user confirms matches
+    # in the tray's assign-accounts dialog in between:
+    REPLACE = "replace"  # --old-item ID --status-file F : link again; status gets account_matches
+    # --old-item ID --new-item ID --matches-file F --status-file F : re-point account_keys,
+    # archive the old connection, carry overrides across, record resync markers
+    REPLACE_APPLY = "replace-apply"
     REMOVE = "remove"  # --item ID [--keep-data] --status-file F : /item/remove, archive
     STATUS = "status"  # --status-file F : health summary, no Plaid calls
     CHECK_UPDATE = "check-update"  # --status-file F : GitHub release feed, once a day
@@ -82,6 +87,18 @@ class BankStatus:
 
 
 @dataclass
+class AccountMatch:
+    """One suggested (replace) or confirmed (replace-apply matches file) account pairing.
+    Names and masks only: never balances or numbers beyond the bank's own mask."""
+
+    old_account_key: str
+    new_account_id: str | None  # None: no match, the key is left on the old connection
+    new_name: str | None = None
+    new_mask: str | None = None
+    score: int = 0  # 0..100, from type, subtype, mask and name
+
+
+@dataclass
 class WorkerStatus:
     """Written to --status-file as JSON (temp file + rename)."""
 
@@ -92,6 +109,7 @@ class WorkerStatus:
     banks: list[BankStatus] = field(default_factory=list)
     item_id: str | None = None  # link/relogin/replace: the Item concerned
     update_available: str | None = None  # check-update: newer version, if any
+    account_matches: list[AccountMatch] = field(default_factory=list)  # replace phase 1
     version: int = WORKER_FORMAT_VERSION
 
     def to_json(self) -> str:
@@ -111,6 +129,7 @@ PROGRESS_KEYS: Final = frozenset(
         "cancel_requested",
         "state",
         "updated_at",
+        "banks",
     }
 )
 
@@ -121,6 +140,17 @@ class ProgressState(StrEnum):
     DONE = "done"  # percent is 100 only in this state, after the final commit
     CANCELLED = "cancelled"
     FAILED = "failed"
+
+
+@dataclass
+class BankProgress:
+    """One bank's line in the General tab: its step and its own small progress."""
+
+    connection_id: str  # item_id; stable even when two logins share a bank name
+    bank: str  # display name: the connection's nickname, else the bank's name
+    step: str | None  # glossary key
+    percent: float
+    state: str = "running"  # ProgressState value
 
 
 @dataclass
@@ -137,6 +167,7 @@ class Progress:
     cancel_requested: bool
     state: str = ProgressState.RUNNING
     updated_at: str = ""
+    banks: list[BankProgress] = field(default_factory=list)  # banks in this run, in order
     version: int = PROGRESS_FORMAT_VERSION
 
     def to_json(self) -> str:
@@ -158,7 +189,8 @@ def parse_progress(text: str) -> Progress | None:
     if not set(d) <= PROGRESS_KEYS:
         return None
     try:
-        return Progress(**d)
+        banks = [BankProgress(**b) for b in d.pop("banks", [])]
+        return Progress(**d, banks=banks)
     except TypeError:
         return None
 

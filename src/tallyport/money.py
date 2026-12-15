@@ -3,14 +3,19 @@
 
 Plaid sends decimal amounts. They are parsed from the exact JSON text as Decimal
 (never float) and converted here; nothing multiplies a float by 100. The minor
-unit exponent comes from the `currencies` reference table seeded by migration 1;
-`exponent_for` mirrors it for code that runs before a database is open.
+unit exponent comes from `exponent_for` and is stored on every row beside the amount.
+
+Plaid sometimes sends more decimals than the currency's minor unit (Sandbox
+balances such as 23631.9805, investment values, recurring averages). Plaid data
+goes through `plaid_to_minor`, which rounds the exact decimal half-to-even to the
+minor unit; the unrounded value stays in `plaid_json`. `to_minor` stays strict for
+amounts the app itself produces.
 CONTRACT: frozen at the contracts step.
 """
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Final
 
 # ISO 4217 minor units for currencies Plaid serves (US and CA institutions) and
@@ -93,6 +98,24 @@ def to_minor(value: Decimal | int | str, exponent: int) -> int:
     if scaled != scaled.to_integral_value():
         raise MoneyError(f"{value!r} has more than {exponent} decimal places")
     return int(scaled)
+
+
+def plaid_to_minor(value: Decimal | int | str, exponent: int) -> int:
+    """Plaid amount to minor units: exact decimal, rounded half-to-even to the minor
+    unit (never via float). Use for every amount read from a Plaid response."""
+    if isinstance(value, float | bool):
+        raise MoneyError("Plaid amounts must be parsed with parse_float=Decimal")
+    try:
+        d = value if isinstance(value, Decimal) else Decimal(str(value))
+    except InvalidOperation as ex:
+        raise MoneyError(f"not a decimal amount: {value!r}") from ex
+    if not d.is_finite():
+        raise MoneyError(f"not a finite amount: {value!r}")
+    return int(d.scaleb(exponent).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
+
+
+def plaid_to_minor_opt(value: Decimal | int | str | None, exponent: int) -> int | None:
+    return None if value is None else plaid_to_minor(value, exponent)
 
 
 def to_minor_opt(value: Decimal | int | str | None, exponent: int) -> int | None:

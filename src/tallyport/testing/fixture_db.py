@@ -32,12 +32,13 @@ from pathlib import Path
 from typing import Any
 
 from tallyport.contracts.provider import PLAID_API_VERSION
-from tallyport.money import exponent_for, to_minor
+from tallyport.money import exponent_for, format_minor, to_minor
 from tallyport.storage import migrations
 from tallyport.storage.cipher import open_encrypted
 
 FIXTURE_KEY = bytes.fromhex("7a" * 32)  # synthetic data only
 DEFAULT_TODAY = dt.date(2026, 12, 1)
+OVERLAP_DAYS = 30  # history the new connection re-delivers after Replace
 FIXTURE_APP_VERSION = "0.0.0-fixture"
 
 
@@ -292,6 +293,7 @@ class Builder:
         self.balances()
         self.liabilities()
         self.recurring()
+        self.relink_overlap()
         self.investments()
         self.user_data()
         self.taxonomy()
@@ -657,6 +659,31 @@ class Builder:
         )
         self.codes.add(("FOOD_AND_DRINK", "FOOD_AND_DRINK_OTHER_FOOD_AND_DRINK"))
 
+    def relink_overlap(self) -> None:
+        """A real re-link brings history: the new connection re-delivers the old
+        connection's last 30 days under new transaction IDs. Views must show each once."""
+        window = self.cutover - dt.timedelta(days=OVERLAP_DAYS)
+        for old, new in (("acc_old_chk", "acc_chk"), ("acc_old_card", "acc_card")):
+            rows = self.c.execute(
+                "SELECT date, name, merchant_name, amount_minor, category_primary,"
+                " category_detailed, payment_channel FROM transactions WHERE account_id = ?"
+                " AND date >= ? AND date < ? AND removed_at IS NULL AND pending = 0"
+                " AND name <> 'Overlap duplicate' ORDER BY transaction_id",
+                (old, window.isoformat(), self.cutover.isoformat()),
+            ).fetchall()
+            for day, name, merchant, minor, primary, detailed, channel in rows:
+                amount = format_minor(minor, 2)
+                self.txn(
+                    new,
+                    dt.date.fromisoformat(day),
+                    name,
+                    merchant,
+                    amount,
+                    primary,
+                    detailed,
+                    channel,
+                )
+
     def _months(self, start: dt.date) -> Iterator[dt.date]:
         d = start.replace(day=1)
         while d <= self.today:
@@ -741,7 +768,7 @@ class Builder:
                     "last_payment_amount_minor": 40000,
                     "last_payment_date": (day - dt.timedelta(days=12)).isoformat(),
                     "is_overdue": 0,
-                    "purchase_apr_bp": 2499,
+                    "purchase_apr_percent": "24.99",
                     "aprs_json": json.dumps(
                         [{"apr_type": "purchase_apr", "apr_percentage": "24.99"}]
                     ),
@@ -760,7 +787,7 @@ class Builder:
                 "as_of_date": day.isoformat(),
                 "loan_type": "mortgage",
                 "origination_principal_minor": 42500000,
-                "interest_rate_bp": 625,
+                "interest_rate_percent": "6.125",
                 "next_payment_due_date": (self.today.replace(day=1) + dt.timedelta(days=32))
                 .replace(day=1)
                 .isoformat(),
@@ -853,6 +880,39 @@ class Builder:
                         "predicted_next_date": None,
                     },
                 )
+        # The old connection's copy of StreamFlix stays "active" forever (never re-synced
+        # after Replace): v_recurring must not show it next to the new one.
+        self.ins(
+            "recurring_streams",
+            {
+                "stream_id": "stream_old_conn",
+                "item_id": "item_platypus_old",
+                "account_id": "acc_old_card",
+                "direction": "outflow",
+                "merchant_name": "StreamFlix",
+                "description": "STREAMFLIX",
+                "category_primary": "ENTERTAINMENT",
+                "category_detailed": "ENTERTAINMENT_TV_AND_MOVIES",
+                "frequency": "MONTHLY",
+                "average_amount_minor": 1399,
+                "last_amount_minor": 1399,
+                "currency": "USD",
+                "currency_exponent": 2,
+                "first_date": "2025-01-05",
+                "last_date": self.cutover.isoformat(),
+                "predicted_next_date": None,
+                "status": "MATURE",
+                "is_active": 1,
+                "transaction_ids_json": "[]",
+                "first_seen_at": _iso(dt.datetime.combine(self.first_run_day, dt.time(6), dt.UTC)),
+                "last_changed_at": _iso(
+                    dt.datetime.combine(self.first_run_day, dt.time(6), dt.UTC)
+                ),
+                **self.raw({"stream_id": "stream_old_conn"}),
+                "added_run_id": self.run_ids[0],
+                "changed_run_id": self.run_ids[0],
+            },
+        )
         # A tombstoned stream (inactive): must not appear in v_recurring.
         self.ins(
             "recurring_streams",
@@ -963,6 +1023,20 @@ class Builder:
             )
 
     def user_data(self) -> None:
+        stamp = _iso(dt.datetime.combine(self.today, dt.time(7), dt.UTC))
+        self.ins(
+            "connection_settings",
+            {"item_id": "item_tartan", "nickname": "Family login", "updated_at": stamp},
+        )
+        self.ins(
+            "resync_markers",
+            {
+                "created_at": _iso(dt.datetime.combine(self.cutover, dt.time(9), dt.UTC)),
+                "reason": "replace",
+                "account_key": "acct_checking01",
+                "run_id": self.run_for(self.cutover),
+            },
+        )
         now = _iso(dt.datetime.combine(self.today, dt.time(7), dt.UTC))
         self.ins(
             "category_overrides",
