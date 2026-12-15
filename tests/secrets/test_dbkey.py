@@ -4,6 +4,10 @@ an in-memory secret store (never the real Credential Manager)."""
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -302,3 +306,88 @@ def test_no_key_material_in_logs(
     text = caplog.text
     assert "rotated the database key" in text
     assert _current(store).current.hex() not in text
+
+
+# --- R2: a failed or interrupted rekey ------------------------------------------------
+
+
+def test_rekey_that_rewrites_pages_then_errors_keeps_the_new_key(
+    db: Path, store: MemorySecretStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = _current(store).current
+
+    def rewrites_then_fails(conn: Any, key: bytes) -> None:
+        rekey(conn, key)
+        raise dbkey.DatabaseError("disk I/O error after the pages changed")
+
+    monkeypatch.setattr(dbkey, "rekey", rewrites_then_fails)
+    with pytest.raises(RotationFailed):
+        dbkey.rotate_database_key(db, store, IDENT)
+    stored = _current(store)
+    assert not stored.rotating and stored.current != old  # the key that opens the file
+    assert _rows(db, store) == 500
+
+
+def test_rekey_failure_where_neither_key_opens_keeps_both(
+    db: Path, store: MemorySecretStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def scrambles(conn: Any, key: bytes) -> None:
+        rekey(conn, dbkey.generate_key())  # a third key nobody stored
+        raise dbkey.DatabaseError("simulated corruption")
+
+    monkeypatch.setattr(dbkey, "rekey", scrambles)
+    with pytest.raises(RotationFailed, match="neither"):
+        dbkey.rotate_database_key(db, store, IDENT)
+    assert _current(store).rotating  # both keys kept for the recovery screen
+
+
+_KILL_SCRIPT = """
+import json, os, sys
+from pathlib import Path
+from tallyport.branding import Identity
+from tallyport.secrets import dbkey
+from tallyport.storage import cipher
+
+class FileStore:
+    def __init__(self, path): self.path = Path(path)
+    def _load(self): return json.loads(self.path.read_text())
+    def get(self, t): return self._load().get(t)
+    def set(self, t, v):
+        d = self._load(); d[t] = v; self.path.write_text(json.dumps(d))
+    def delete(self, t): raise AssertionError
+
+def killing_rekey(conn, key):
+    def handler():
+        os._exit(9)  # the process dies inside PRAGMA rekey
+    conn.set_progress_handler(handler, 1)
+    cipher.rekey(conn, key)
+    os._exit(8)  # rekey ran no VM steps: die right after it instead
+
+dbkey.rekey = killing_rekey
+ident = Identity(app_id="keytest", display_name="Key Test")
+dbkey.rotate_database_key(sys.argv[1], FileStore(sys.argv[2]), ident)
+"""
+
+
+def test_process_killed_during_rekey_recovers(tmp_path: Path) -> None:
+    path = tmp_path / "fixture.sqlcipher"
+    fixture_db.build(path, transactions=1500).close()
+    store_file = tmp_path / "store.json"
+    store_file.write_text(json.dumps({TARGET: fixture_db.FIXTURE_KEY.hex()}))
+    src = Path(__file__).resolve().parents[2] / "src"
+    r = subprocess.run(
+        [sys.executable, "-c", _KILL_SCRIPT, str(path), str(store_file)],
+        env={**os.environ, "PYTHONPATH": str(src)},
+        capture_output=True,
+        timeout=120,
+    )
+    assert r.returncode in (8, 9), r.stderr.decode(errors="replace")
+    store = MemorySecretStore(json.loads(store_file.read_text()))
+    assert _current(store).rotating  # died between steps 1 and 4
+    conn = dbkey.open_database(path, store, IDENT, read_only=True)
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert conn.execute("SELECT count(*) FROM transactions").fetchone()[0] > 0
+    conn.close()
+    assert dbkey.finish_interrupted_rotation(path, store, IDENT) is True
+    dbkey.open_database(path, store, IDENT).close()
+    dbkey.rotate_database_key(path, store, IDENT)  # and the next rotation works
