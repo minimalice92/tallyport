@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: Apache-2.0
+# Hosted provider API: a documented stub (plan, "Seams built into 1.0"). Nothing
+# implements this server yet; the client side is src/tallyport/providers/hosted.py.
+# Each operation mirrors one ConnectionProvider method and returns Plaid's own
+# response body unchanged, so the app's normalizers work on either provider.
+openapi: 3.1.0
+info:
+  title: Hosted connection provider
+  version: 0.1.0
+  description: >
+    The service holds the Plaid keys and access tokens. The app keeps a per-install
+    service token in Credential Manager, and for each bank connection an opaque
+    connection handle (returned when a Link session completes) in place of a Plaid
+    access token; paths use the item_id. Read-only: no endpoint moves money.
+servers:
+  - url: https://example.invalid/v1
+security:
+  - installToken: []
+components:
+  securitySchemes:
+    installToken:
+      type: http
+      scheme: bearer
+  schemas:
+    PlaidBody:
+      type: object
+      description: Plaid's response body, unchanged (numbers as JSON numbers; clients parse them as decimals).
+      additionalProperties: true
+    Error:
+      type: object
+      required: [error_code]
+      properties:
+        error_code: {type: string, description: "Plaid's error_code, or HOSTED_* for service errors."}
+        error_type: {type: string}
+        request_id: {type: string}
+        display_message: {type: string}
+    Limits:
+      type: object
+      properties:
+        max_connections: {type: [integer, "null"]}
+        slots_returned_on_removal: {type: boolean}
+        warn_when_remaining: {type: integer}
+  responses:
+    Plaid:
+      description: Plaid's response body
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/PlaidBody"}
+    Failed:
+      description: A Plaid or service error
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  parameters:
+    ItemId:
+      name: item_id
+      in: path
+      required: true
+      schema: {type: string}
+paths:
+  /capabilities:
+    get:
+      operationId: capabilities
+      responses:
+        "200":
+          description: Capabilities and limits for this install
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  capabilities: {type: object, additionalProperties: {type: boolean}}
+                  limits: {$ref: "#/components/schemas/Limits"}
+  /link/sessions:
+    post:
+      operationId: createLinkSession
+      description: Rule 7 settings are fixed by the service. Update mode when item_id is given.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                item_id: {type: string}
+                account_selection: {type: boolean}
+      responses:
+        "200":
+          description: Hosted Link URL and expiry
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hosted_link_url: {type: string}
+                  link_token: {type: string}
+                  expires_at: {type: string, format: date-time}
+        default: {$ref: "#/components/responses/Failed"}
+  /link/sessions/{link_token}:
+    get:
+      operationId: pollLinkSession
+      description: >
+        ConnectionProvider.poll_link. "pending" until the user finishes Hosted Link;
+        "complete" carries the new connection (the service has already exchanged the
+        public token); "abandoned" or "expired" end it with no connection.
+      parameters:
+        - {name: link_token, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Session state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state: {type: string, enum: [pending, complete, abandoned, expired]}
+                  item_id: {type: string}
+                  connection_handle: {type: string, description: "Stored like an access token; opaque."}
+        default: {$ref: "#/components/responses/Failed"}
+  /items/{item_id}:
+    parameters: [{$ref: "#/components/parameters/ItemId"}]
+    get:
+      operationId: getItem
+      responses: {"200": {$ref: "#/components/responses/Plaid"}, default: {$ref: "#/components/responses/Failed"}}
+    delete:
+      operationId: removeItem
+      responses: {"200": {$ref: "#/components/responses/Plaid"}, default: {$ref: "#/components/responses/Failed"}}
+  /items/{item_id}/accounts:
+    parameters: [{$ref: "#/components/parameters/ItemId"}]
+    get:
+      operationId: getAccounts
+      responses: {"200": {$ref: "#/components/responses/Plaid"}, default: {$ref: "#/components/responses/Failed"}}
+  /items/{item_id}/transactions/sync:
+    parameters: [{$ref: "#/components/parameters/ItemId"}]
+    post:
+      operationId: syncTransactions
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cursor: {type: [string, "null"]}
+                count: {type: integer, maximum: 500}
+      responses: {"200": {$ref: "#/components/responses/Plaid"}, default: {$ref: "#/components/responses/Failed"}}
+  /items/{item_id}/transactions/refresh:
+    parameters: [{$ref: "#/components/parameters/ItemId"}]
+    post:
+      operationId: refreshTransactions
+      responses: {"200": {$ref: "#/components/responses/Plaid"}, default: {$ref: "#/components/responses/Failed"}}
+  /items/{item_id}/recurring:
+    parameters: [{$ref: "#/components/parameters/ItemId"}]
+    get:
+      operationId: getRecurring
+      responses: {"200": {$ref: "#/components/responses/Plaid"}, default: {$ref: "#/components/responses/Failed"}}
+  /items/{item_id}/liabilities:
+    parameters: [{$ref: "#/components/parameters/ItemId"}]
+    get:
+      operationId: getLiabilities
+      responses: {"200": {$ref: "#/components/responses/Plaid"}, default: {$ref: "#/components/responses/Failed"}}
+  /items/{item_id}/investments/holdings:
+    parameters: [{$ref: "#/components/parameters/ItemId"}]
+    get:
+      operationId: getHoldings
+      responses: {"200": {$ref: "#/components/responses/Plaid"}, default: {$ref: "#/components/responses/Failed"}}
+  /items/{item_id}/investments/transactions:
+    parameters: [{$ref: "#/components/parameters/ItemId"}]
+    get:
+      operationId: getInvestmentTransactions
+      parameters:
+        - {name: start_date, in: query, required: true, schema: {type: string, format: date}}
+        - {name: end_date, in: query, required: true, schema: {type: string, format: date}}
+        - {name: offset, in: query, schema: {type: integer, default: 0}}
+      responses: {"200": {$ref: "#/components/responses/Plaid"}, default: {$ref: "#/components/responses/Failed"}}

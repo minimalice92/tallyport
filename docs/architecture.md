@@ -1,0 +1,64 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Architecture
+
+For contributors. The full specification is `docs/PLAN.md`. This page shows how the
+pieces fit and where each one lives.
+
+## Processes
+
+| Process | Build | Does |
+| --- | --- | --- |
+| Tray app | windowed | Shows status, the Properties-style window and the progress bar. Writes only user data (nicknames, groups, inclusion, category overrides) and settings. Asks the worker for everything else. |
+| Worker | windowed; Task Scheduler runs it | **The only door to Plaid** (rule 5). Commands `sync`, `link`, `relogin`, `update-accounts`, `replace`, `replace-apply`, `remove`, `status`, `check-update` (`contracts/worker.py`). Writes Plaid data, `progress.json` and the sync log. |
+| `tallyport-cli` | console | `query`, `describe` and the MCP server over stdio. Reads views only, through the reader. |
+
+The tray and the worker talk through files and exit codes, not sockets:
+
+- The tray starts `worker.exe <command>` with `DEVNULL` pipes and `CREATE_NO_WINDOW` (rule 19), then reads the exit code (`ExitCode`) and the JSON the worker wrote to `--status-file` (`WorkerStatus`).
+- The worker writes `progress.json` (`Progress`; only the keys in `PROGRESS_KEYS`, rule 20) by writing a temp file and renaming it over the old one. Its `banks` list gives each bank's step and percent, keyed by connection (item_id).
+- Replace a connection (F38) has two phases: `replace` links again and returns suggested `account_matches`; the tray's assign-accounts dialog writes the confirmed matches to a file; `replace-apply` re-points the account keys and archives the old connection.
+- Cancel: the tray writes `cancel.request` (`CancelRequest`). The worker checks for it between pages and steps, then rolls back only the bank in flight.
+- One sync at a time: the named mutex `Identity.mutex_sync` plus the database lock.
+
+## Data layers
+
+One SQLCipher database (`storage/cipher.py` is the only module that imports SQLCipher):
+
+1. **Raw:** every Plaid row keeps `plaid_json` and `plaid_api_version`, so `rebuild` can re-derive tables without calling Plaid.
+2. **Normalized:** STRICT tables. Money is integer minor units plus `currency` and `currency_exponent` (rule 11). Plaid's sign convention is kept as received.
+3. **Views (`v_*`):** the public interface. Consumers mirroring data read `v_transaction_changes` plus `v_resync_markers`, which says when an account must be re-read in full. They identify accounts by `account_key`, use the human sign for transactions, give exact decimal text next to every `*_minor` column, and carry a `source` column. Columns change only with a major version (rule 8).
+
+The schema is declared once in `storage/migrations/m0001_initial.py`; the DDL and the catalog both come from that declaration. `docs/schema.md` is generated from the catalog (`python tools/schema_doc.py`), and CI fails if it is out of date.
+
+## Sync, threads and transactions
+
+- Banks sync in parallel (up to 4 reader threads). Each one calls the provider and builds an `ItemUpdate`.
+- All writes go through the single writer thread (`SyncWriter`). One bank's update (data plus cursor) commits in one transaction or not at all (rule 21, N5).
+- Product modules (`contracts/products.py`) own fetch, normalize, field maps, error entries and progress weights. The core loop never special-cases a product (rule 23).
+- Errors are handled by `error_code` through `ERROR_TABLE` (rule 18). An unknown code is a `BUG`: it is logged with its request_id and is never swallowed.
+
+## Connection providers
+
+All Plaid access goes through `ConnectionProvider` (`contracts/provider.py`). See [providers.md](providers.md).
+
+## Branding
+
+`branding.py` holds the display name and the stable app ID. Every internal identifier comes from `Identity`: credential targets, mutexes, the task name, the AppUserModelID, the installer AppId, executable names and data paths. A test proves that renaming the display name changes none of them (rule 25).
+
+## Contracts and who owns what
+
+`tallyport.contracts.FROZEN_FILES` lists the frozen contracts (`CONTRACT_VERSION` 1). Only the coordinating session changes them, and every migration.
+
+| Lane | Milestone | Owns |
+| --- | --- | --- |
+| A Data | M1 | `src/tallyport/storage/` (except `cipher.py` and `migrations/`), `src/tallyport/reader/`, `rebuild`, upstream importer |
+| B Secrets | M2 | `src/tallyport/secrets/` (Credential Manager through `win32cred`, key handling, log scrubber) |
+| C Sync | M3 | `src/tallyport/sync/`, `src/tallyport/products/`, `src/tallyport/providers/direct.py`, `src/tallyport/link/` |
+| D Worker | M4 | `src/tallyport/worker/`, `src/tallyport/platform/` (Task Scheduler, named mutex), update check |
+| E GUI | M5 | `src/tallyport/ui/` (glossary, notifications, tray, power events) |
+| F Backup/export | M6 | `src/tallyport/backup/`, `src/tallyport/export/` |
+| G Docs | M8 | `docs/` (except `PLAN.md`, `schema.md`, `decisions/`), `README.md` |
+| H Packaging | M7 | `packaging/`, `installer/`, release workflow |
+| I AI access | M11 | `src/tallyport/mcp/`, `src/tallyport/cli/` |
+
+Every lane may add tests under `tests/<lane folder>/`. Fakes for everything another lane builds are in `tallyport.testing.fakes`. The fixture database is `tallyport.testing.fixture_db` (`python -m tallyport.testing.fixture_db out.db`).
