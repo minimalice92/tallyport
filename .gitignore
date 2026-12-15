@@ -3,3 +3,10 @@ __pycache__/
 config/*.ini
 config/*.bkp
 *.db
+# tallyport: never commit
+docs/private/
+*.sqlite
+*.sqlcipher
+backups/
+diagnostics-*.zip
+.env
