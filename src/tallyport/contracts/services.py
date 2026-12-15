@@ -59,6 +59,10 @@ class SyncResult:
 
 @runtime_checkable
 class SyncEngine(Protocol):
+    """Built by the worker for one run (`sync_engine(run_id)`). The worker begins and
+    finishes the run; the engine never calls SyncWriter.begin_run or finish_run, and
+    returns SyncResult with the run_id it was given (v3)."""
+
     def run(
         self,
         trigger: str,
