@@ -25,9 +25,10 @@ def recovery_errors() -> tuple[type[BaseException], ...]:
 
 
 def page_factories() -> list[Any]:  # pragma: no cover (needs a display)
+    from tallyport.ui.wxui.connections import ConnectionsPage
     from tallyport.ui.wxui.general import GeneralPage
 
-    return [GeneralPage]
+    return [GeneralPage, ConnectionsPage]
 
 
 def attach(app: Any) -> None:  # pragma: no cover (needs a display)

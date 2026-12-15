@@ -12,7 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Final, Protocol
 
 from tallyport.contracts.worker import Command, ExitCode, Trigger
@@ -234,26 +234,39 @@ class TrayController:
         log.info("cancel requested for run %s", run_id)
         return ok
 
-    def start_item_command(
-        self, command: Command, item_id: str, on_done: Callable[[JobResult], None] | None = None
+    def run_command(
+        self, args: Sequence[str], on_done: Callable[[JobResult], None] | None = None
     ) -> bool:
+        """Start any worker command; its failure is told in words, then `on_done` runs."""
+
         def done(result: JobResult) -> None:
             self._after_job(result)
             msg = job_message(result, self.bank_names())
-            if msg is not None:
+            if msg is not None and result.code is not ExitCode.SECRETS_UNAVAILABLE:
                 self.tell(msg)
             if on_done is not None:
                 on_done(result)
 
-        job = self.s.worker.start(item_args(command, item_id), done)
+        job = self.s.worker.start(list(args), done)
         if job is None:
             self.tell(UserMessage(t("worker.start_failed"), "", "WORKER_START"))
             return False
         return True
 
-    def relogin(self, item_id: str) -> bool:
-        if self.s.worker.running():
+    def start_item_command(
+        self, command: Command, item_id: str, on_done: Callable[[JobResult], None] | None = None
+    ) -> bool:
+        return self.run_command(item_args(command, item_id), on_done)
+
+    def busy(self) -> bool:
+        """A worker command or a sync is running: Link and similar must wait."""
+        if self.syncing or self.s.worker.running():
             self.tell(UserMessage(t("worker.busy"), "", is_error=False))
+            return True
+        return False
+
+    def relogin(self, item_id: str) -> bool:
+        if self.busy():
             return False
         return self.start_item_command(Command.RELOGIN, item_id)
 
