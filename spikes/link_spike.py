@@ -42,7 +42,7 @@ from plaid.environment import PlaidEnvironment
 
 PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{nonce}' https://cdn.plaid.com; frame-src https://cdn.plaid.com https://*.plaid.com; connect-src 'self'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="{csp}">
 <title>Link a bank (M0 spike, {env})</title>
 <style>body{{font:15px system-ui;margin:3em auto;max-width:40em}}</style></head>
 <body><h1>Link a bank ({env})</h1>
@@ -74,6 +74,17 @@ const handler = Plaid.create({{
 document.getElementById("open").onclick = () => handler.open();
 </script></body></html>
 """
+
+
+CSP = "; ".join(
+    [
+        "default-src 'none'",
+        "script-src 'nonce-{nonce}' https://cdn.plaid.com",
+        "frame-src https://cdn.plaid.com https://*.plaid.com",
+        "connect-src 'self'",
+        "style-src 'unsafe-inline'",
+    ]
+)
 
 
 def make_client(env: PlaidEnvironment, client_id: str, secret: str) -> Plaid:
@@ -118,7 +129,9 @@ def serve(env_name: str, link_token: str, timeout_s: int) -> dict[str, Any]:
     nonce = secrets.token_urlsafe(16)
     state: dict[str, Any] = {"result": None}
     done = threading.Event()
-    html = PAGE.format(env=env_name, nonce=nonce, link_token=json.dumps(link_token)).encode()
+    html = PAGE.format(
+        env=env_name, nonce=nonce, csp=CSP.format(nonce=nonce), link_token=json.dumps(link_token)
+    ).encode()
 
     class Handler(BaseHTTPRequestHandler):
         def _host_ok(self) -> bool:
@@ -200,8 +213,10 @@ def main() -> int:
         link_token = create_link_token(client, None)
     except ApiError as ex:
         body = ex.body
-        print(f"link/token/create failed: {getattr(body, 'error_code', None)} "
-              f"request_id={getattr(body, 'request_id', None)}")
+        print(
+            f"link/token/create failed: {getattr(body, 'error_code', None)} "
+            f"request_id={getattr(body, 'request_id', None)}"
+        )
         return 2
     started = time.monotonic()
     result = serve(env_name, link_token, args.timeout)
@@ -210,7 +225,8 @@ def main() -> int:
     events = result.get("events", [])
     oauth_seen = any(e.get("oauth") for e in events) or any(
         e.get("name") in ("OPEN_OAUTH", "TRANSITION_VIEW") and e.get("view") == "OAUTH"
-        for e in events)
+        for e in events
+    )
     print(f"OAuth flow observed: {oauth_seen}")
     if result["kind"] == "exit":
         print(f"exit status={result.get('status')} error={result.get('error')}")
@@ -220,7 +236,8 @@ def main() -> int:
         return 1
 
     # Rule 17: exchange the moment the public token arrives.
-    access_token = client.item.exchange_public_token(public_token=result["public_token"]).access_token
+    exchanged = client.item.exchange_public_token(public_token=result["public_token"])
+    access_token = exchanged.access_token
     item = client.item.get(access_token=access_token).item
     print(f"Exchanged: item for {item.institution_name}, accounts={result.get('accounts')}")
     if args.trial:
