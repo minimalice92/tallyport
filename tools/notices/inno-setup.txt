@@ -1,0 +1,4 @@
+The Tallyport installer is built with Inno Setup (https://jrsoftware.org/isinfo.php),
+Copyright (C) Jordan Russell and Martijn Laan. Inno Setup is free
+software under the Inno Setup License (https://jrsoftware.org/files/is/license.txt).
+Inno Setup's own code inside the installer is covered by that license.

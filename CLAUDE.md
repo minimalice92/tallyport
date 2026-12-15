@@ -72,10 +72,10 @@ The plan's "Parallel execution" section defines nine lanes (A Data, B Secrets, C
 
 Fill these in during M0 and keep them current:
 
-- Set up: `TODO`
-- Run tests: `TODO`
-- Run a Sandbox sync: `TODO`
-- Build: `TODO`
+- Set up: `py -3.14 -m venv .venv` then `.venv\Scripts\python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt`
+- Run tests: `.venv\Scripts\coverage run -m pytest -m "not sandbox"` then `coverage report`; lint `ruff check . && ruff format --check .`; types `mypy`; repo checks `python tools/repo_checks.py all`; licenses `python tools/licenses.py check` and `python tools/licenses.py notices --check`
+- Run a Sandbox sync: `python -m pytest -m sandbox` (live Sandbox Item, drift check; needs PLAID_CLIENT_ID / PLAID_SECRET), or `python spikes/plaid_sdk_spike.py`
+- Build: `TODO` (M7; the M0 spike packs with `pyinstaller --onefile --exclude-module numpy`)
 
 ## Credits and license
 
