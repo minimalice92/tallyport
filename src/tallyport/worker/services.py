@@ -8,7 +8,7 @@ coordinator wires the real ones at the integration gate (`tallyport.worker.wirin
 and tests use simple fakes. Nothing here is a frozen contract: it is the worker's own
 view of the frozen ones.
 
-Run ownership: the worker begins and finishes every sync run itself (so skipped and
+Run ownership: the worker begins and finishes every sync and Link run itself (so skipped and
 paused runs are logged, and progress.json and cancel.request carry the run id from
 the first frame). The engine is built for that run id and only commits banks.
 """
@@ -72,7 +72,10 @@ class WorkerServices(Protocol):
         ...
 
     # --- connections (all Plaid calls go through the provider, rule 5) --------------------
-    def link_session(self) -> LinkSession: ...
+    def link_session(self, run_id: int) -> LinkSession:
+        """The Link session for a run the worker began (trigger "link"). It records its
+        Plaid calls under that run_id and never begins or finishes the run (R3)."""
+        ...
 
     def connections_remaining(self) -> int | None:
         """Connection slots left under the provider's limits; None = no fixed limit."""
@@ -93,6 +96,16 @@ class WorkerServices(Protocol):
 
     # --- updates -------------------------------------------------------------------------
     def update_checker(self) -> UpdateChecker: ...
+
+    # --- uninstall (the installer's uninstall-cleanup, contract v4) -----------------------
+    def connection_ids(self) -> list[str]:
+        """item_ids of every connection not yet archived (for --disconnect-banks)."""
+        ...
+
+    def delete_backups(self) -> list[str]:
+        """Delete the backup folder's backup files, only names the backup module (lane F)
+        recognises as backups; return the names deleted. Nothing else is touched."""
+        ...
 
     # --- database maintenance (the worker holds the sync mutex for each) ------------------
     def finish_interrupted_rotation(self) -> bool:
