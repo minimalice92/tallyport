@@ -1,4 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
+<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # Connection providers
 
 All Plaid access goes through one interface, `ConnectionProvider` in

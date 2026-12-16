@@ -1,3 +1,5 @@
+<img src="../../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # D8: Fork name
 
 Status: settled, 2026-12-14

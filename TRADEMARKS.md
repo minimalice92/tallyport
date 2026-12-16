@@ -1,3 +1,5 @@
+<img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # Trademarks
 
 The Apache License 2.0 covers Tallyport's code. It grants no rights to the project's name or marks (section 6).

@@ -1,3 +1,5 @@
+<img src="../../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # D11: MCP implementation
 
 Status: settled, 2026-12-14
