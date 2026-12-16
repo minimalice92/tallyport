@@ -44,6 +44,7 @@ Every process calls `tallyport.secrets.logsetup.setup_logging(<process>)` as the
 ```python
 from tallyport.secrets.logsetup import setup_logging
 
+
 def main() -> int:
     setup_logging("worker", level=settings_level)  # first line
     ...
