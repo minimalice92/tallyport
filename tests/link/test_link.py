@@ -78,6 +78,15 @@ def result_url(url: str) -> str:
     return url.rsplit("/", 1)[0] + "/result"
 
 
+BROWSER_THREADS: list[threading.Thread] = []
+
+
+def wait_for_browsers() -> None:
+    """The page answers the browser after run() has its result; wait for the replies."""
+    while BROWSER_THREADS:
+        BROWSER_THREADS.pop().join(timeout=10)
+
+
 def browser(*posts: Any, seen: list[Any] | None = None) -> Callable[[str], None]:
     """An open_browser that loads the page, then posts each body in turn."""
 
@@ -94,7 +103,9 @@ def browser(*posts: Any, seen: list[Any] | None = None) -> Callable[[str], None]
             request(result_url(url), "POST", {"kind": "exit", "status": "browser-error"})
 
     def open_browser(url: str) -> None:
-        threading.Thread(target=run, args=(url,), daemon=True).start()
+        thread = threading.Thread(target=run, args=(url,), daemon=True)
+        BROWSER_THREADS.append(thread)
+        thread.start()
 
     return open_browser
 
@@ -154,6 +165,7 @@ def test_new_link_exchanges_stores_and_records_before_anything_else() -> None:
     writer.commit_item = tracking_commit  # type: ignore[method-assign]
     seen: list[Any] = []
     out = s.run(LinkMode.NEW, None, browser(SUCCESS, seen=seen))
+    wait_for_browsers()
     assert (out.mode, out.item_id, out.error_code) == (LinkMode.NEW, "item-new", None)
     assert secrets.values == {IDENTITY.cred_item("item-new"): "access-sandbox-new"}
     # create, exchange; the token stored and the items row committed before any
@@ -243,6 +255,7 @@ def test_exchange_retries_transient_errors_only() -> None:
     s, secrets, writer = session(fake)
     seen: list[Any] = []
     out = s.run(LinkMode.NEW, None, browser(SUCCESS, seen=seen))
+    wait_for_browsers()
     assert (out.item_id, out.error_code, out.request_id) == (None, "INVALID_PUBLIC_TOKEN", "r-x")
     assert len(fake.calls_to("/item/public_token/exchange")) == 1
     assert len(fake.calls_to("/link/token/create")) == 1
@@ -302,6 +315,7 @@ def test_the_token_store_is_retried_then_reported_distinctly() -> None:
     seen: list[Any] = []
     s, _, writer = session(fake, secrets=store)
     out = s.run(LinkMode.NEW, None, browser(SUCCESS, seen=seen))
+    wait_for_browsers()
     assert (out.item_id, out.error_code) == ("item-new", LINK_NOT_SAVED)
     assert store.attempts == 3 and store.values == {}
     assert [c.endpoint for c in fake.calls] == ["/link/token/create", "/item/public_token/exchange"]
