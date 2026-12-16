@@ -38,16 +38,17 @@ import random
 import sys
 import time
 import webbrowser
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, NoReturn
 
 from tallyport import __version__, branding
-from tallyport.contracts.platform import NamedMutex, SecretUnavailable
+from tallyport.contracts.platform import NamedMutex, Scheduler, SecretUnavailable
 from tallyport.contracts.products import ErrorAction, classify
 from tallyport.contracts.provider import ProviderError
 from tallyport.contracts.services import LinkMode, LinkOutcome
+from tallyport.contracts.settings import BY_KEY, Group
 from tallyport.contracts.worker import (
     AccountMatch,
     BankStatus,
@@ -58,7 +59,14 @@ from tallyport.contracts.worker import (
     Trigger,
     WorkerStatus,
 )
-from tallyport.platform.windows import FileLock, WindowsMutex, process_started_at, sync_lock_path
+from tallyport.platform.windows import (
+    FileLock,
+    SchedulerError,
+    TaskScheduler,
+    WindowsMutex,
+    process_started_at,
+    sync_lock_path,
+)
 from tallyport.storage.cipher import WrongKeyError
 from tallyport.storage.keys import KeyInvalid, KeyMissing
 from tallyport.storage.migrator import SchemaTooNew
@@ -118,6 +126,11 @@ class MessageKey:
     REBUILT = "worker.rebuilt"
     IMPORTED = "worker.imported"
     IMPORT_FAILED = "worker.import_failed"
+    TASK_REGISTERED = "worker.task_registered"
+    TASK_UNREGISTERED = "worker.task_unregistered"
+    TASK_FAILED = "worker.task_failed"
+    CLEANUP_DONE = "worker.uninstall_cleanup_done"
+    CLEANUP_PARTIAL = "worker.uninstall_cleanup_partial"
     IMPORTED_LEFTOVERS = "worker.imported_leftovers_not_deleted"
 
     @classmethod
@@ -130,6 +143,12 @@ def _bank_state(result: str) -> str:
         return str(BANK_PROGRESS_STATE.get(RunResult(result), ProgressState.FAILED))
     except ValueError:
         return str(ProgressState.FAILED)
+
+
+def _frozen_worker_path() -> str | None:
+    """The packed worker's own path; None when running from source (a task pointing
+    at python.exe would run nothing useful)."""
+    return sys.executable if getattr(sys, "frozen", False) else None
 
 
 def _open_browser(url: str) -> None:
@@ -187,6 +206,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--ini", type=Path, required=True)
     s.add_argument("--db", type=Path, required=True)
     s.add_argument("--secure-delete", action="store_true")
+    cmd(Command.REGISTER_TASK)
+    cmd(Command.UNREGISTER_TASK)
+    s = cmd(Command.UNINSTALL_CLEANUP)
+    s.add_argument("--disconnect-banks", action="store_true")
+    s.add_argument("--delete-backups", action="store_true")
     return p
 
 
@@ -204,6 +228,8 @@ class Env:
     open_browser: Callable[[str], None] = _open_browser
     progress_ticker: bool = True
     clock: Callable[[], float] = time.monotonic
+    scheduler: Callable[[branding.Identity], Scheduler] = TaskScheduler
+    worker_path: Callable[[], str | None] = _frozen_worker_path
 
 
 @dataclass
@@ -395,15 +421,28 @@ class Worker:
             return self._status(
                 command, ExitCode.BUDGET_EXHAUSTED, message_key=MessageKey.BUDGET_EXHAUSTED
             )
+        # The worker owns the run (R3): begun here, finished with the outcome below,
+        # so the session's Plaid calls are recorded under it.
+        run_id = self.s.begin_run(Trigger.LINK.value, refresh=False)
         try:
-            out: LinkOutcome = self.s.link_session().run(mode, item_id, self.env.open_browser)
+            out: LinkOutcome = self.s.link_session(run_id).run(mode, item_id, self.env.open_browser)
         except ProviderError as ex:
             if classify(ex.error_code) is not ErrorAction.LINK_ABANDONED:
+                self.s.finish_run(run_id, RunResult.FAILED.value, ex.error_code)
                 raise
             out = LinkOutcome(mode, None, error_code=ex.error_code, request_id=ex.request_id)
+        except BaseException:
+            self.s.finish_run(run_id, RunResult.FAILED.value, "internal error")
+            raise
         if out.item_id is None:
             failed = out.error_code is not None and classify(out.error_code) is not (
                 ErrorAction.LINK_ABANDONED
+            )
+            # Abandoned is the user's choice, not an error: recorded as cancelled.
+            self.s.finish_run(
+                run_id,
+                (RunResult.FAILED if failed else RunResult.CANCELLED).value,
+                out.error_code or out.exit_status,
             )
             banks = (
                 [BankStatus(item_id or "", "", "error", out.error_code, out.request_id)]
@@ -414,12 +453,14 @@ class Worker:
             return self._status(
                 command,
                 ExitCode.LINK_ABANDONED,
+                run_id=run_id,
                 item_id=item_id,
                 banks=banks,
                 message_key=MessageKey.LINK_FAILED if failed else MessageKey.LINK_ABANDONED,
             )
-        log.info("link (%s) finished", mode.value)
-        return self._status(command, ExitCode.OK, item_id=out.item_id)
+        self.s.finish_run(run_id, RunResult.OK.value, None)
+        log.info("link (%s) finished in run %s", mode.value, run_id)
+        return self._status(command, ExitCode.OK, run_id=run_id, item_id=out.item_id)
 
     def link(self, args: argparse.Namespace) -> Outcome:
         return self._with_locks(Command.LINK, lambda: self._link(Command.LINK, LinkMode.NEW, None))
@@ -642,6 +683,9 @@ def run(
     try:
         args = build_parser().parse_args(list(sys.argv[1:] if argv is None else argv))
         command, status_file = args.command, args.status_file
+        if command in INSTALLER_COMMANDS:
+            outcome = installer_command(args, env, services_factory or default_services)
+            return _finish(outcome, status_file)
         services = (services_factory or default_services)(env)
         finish_interrupted_rotation(services, env)
         services.open()
@@ -667,9 +711,168 @@ def run(
                 services.close()
             except Exception:
                 log.exception("closing services failed")
+    return _finish(outcome, status_file)
+
+
+def _finish(outcome: Outcome, status_file: Path | None) -> int:
     if status_file is not None:
         write_atomic(status_file, outcome.status.to_json(), durable=True, attempts=20)
     return int(outcome.code)
+
+
+# --- installer commands (contract v4, lane H calls them) ----------------------------------
+
+INSTALLER_COMMANDS: Final = frozenset(
+    {Command.REGISTER_TASK, Command.UNREGISTER_TASK, Command.UNINSTALL_CLEANUP}
+)
+OPEN_FAILURES: Final = (*SECRETS_ERRORS, SchemaTooNew, ServicesNotWired, FileNotFoundError)
+
+
+class RegistryDefaults:
+    """Settings at their registry defaults, for register-task before the database
+    exists (first install) or when it can't be opened."""
+
+    def get(self, key: str) -> Any:
+        return BY_KEY[key].default
+
+    def set(self, key: str, value: Any) -> None:
+        raise RuntimeError("registry defaults are read-only")
+
+    def restore_defaults(self, group: Group | None = None) -> None:
+        return None
+
+    def export(self) -> dict[str, Any]:
+        return {}
+
+    def import_(self, values: Mapping[str, Any]) -> list[str]:
+        return list(values)
+
+
+def _open_services(env: Env, factory: Callable[[Env], WorkerServices]) -> WorkerServices | None:
+    """Services for an installer command, or None if they can't be had (logged)."""
+    services: WorkerServices | None = None
+    try:
+        services = factory(env)
+        finish_interrupted_rotation(services, env)
+        services.open()
+        return services
+    except OPEN_FAILURES as ex:
+        log.warning("installer command: database unavailable (%s)", type(ex).__name__)
+    if services is not None:
+        _close(services)
+    return None
+
+
+def _close(services: WorkerServices) -> None:
+    try:
+        services.close()
+    except Exception:
+        log.exception("closing services failed")
+
+
+def installer_command(
+    args: argparse.Namespace, env: Env, factory: Callable[[Env], WorkerServices]
+) -> Outcome:
+    command = Command(args.command)
+    scheduler = env.scheduler(env.identity)
+
+    def status(code: ExitCode, key: str, **kw: Any) -> Outcome:
+        return Outcome(
+            code, WorkerStatus(command=command.value, exit_code=int(code), message_key=key, **kw)
+        )
+
+    if command is Command.REGISTER_TASK:
+        path = env.worker_path()
+        if path is None:
+            raise UsageError("register-task needs the packed worker executable")
+        services = _open_services(env, factory)
+        settings = services.settings if services is not None else RegistryDefaults()
+        try:
+            try:
+                sch.apply_schedule(settings, scheduler, path)
+            except ValueError:
+                log.warning("schedule settings unreadable; registering the defaults")
+                sch.apply_schedule(RegistryDefaults(), scheduler, path)
+        except SchedulerError:
+            log.exception("task registration failed")
+            return status(ExitCode.FAILED, MessageKey.TASK_FAILED)
+        finally:
+            if services is not None:
+                _close(services)
+        return status(ExitCode.OK, MessageKey.TASK_REGISTERED)
+
+    task_ok = True
+    try:
+        removed = scheduler.unregister()  # absent is fine: False, not an error
+        log.info("scheduled task %s", "removed" if removed else "was not registered")
+    except SchedulerError:
+        log.exception("task removal failed")
+        task_ok = False
+    if command is Command.UNREGISTER_TASK:
+        if not task_ok:
+            return status(ExitCode.FAILED, MessageKey.TASK_FAILED)
+        return status(ExitCode.OK, MessageKey.TASK_UNREGISTERED)
+
+    # uninstall-cleanup: every part runs; any part that fails makes the result partial.
+    parts_ok = [task_ok]
+    banks: list[BankStatus] = []
+    if args.disconnect_banks or args.delete_backups:
+        services = _open_services(env, factory)
+        if services is None:
+            parts_ok.append(False)
+        else:
+            try:
+                if args.disconnect_banks:
+                    ok, banks = _disconnect_all(services, env)
+                    parts_ok.append(ok)
+                if args.delete_backups:
+                    parts_ok.append(_delete_backups(services))
+            finally:
+                _close(services)
+    if all(parts_ok):
+        return status(ExitCode.OK, MessageKey.CLEANUP_DONE, banks=banks)
+    code = ExitCode.PARTIAL if any(parts_ok) else ExitCode.FAILED
+    return status(code, MessageKey.CLEANUP_PARTIAL, banks=banks)
+
+
+def _disconnect_all(services: WorkerServices, env: Env) -> tuple[bool, list[BankStatus]]:
+    """The user ticked "disconnect every bank": /item/remove for each connection, once
+    each (never retried), under the sync locks. A connection Plaid no longer knows
+    (ITEM_NOT_FOUND) counts as disconnected. Slots are not given back (rule 3)."""
+    locks = _Locks(env)
+    if not locks.acquire(LOCK_WAIT_S):
+        log.error("disconnect: a sync is still running")
+        return False, []
+    banks: list[BankStatus] = []
+    try:
+        for item_id in services.connection_ids():
+            try:
+                services.remove_connection(item_id, keep_data=True)
+                banks.append(BankStatus(item_id, "", "disconnected"))
+            except ProviderError as ex:
+                if ex.error_code == "ITEM_NOT_FOUND":
+                    banks.append(BankStatus(item_id, "", "disconnected"))
+                else:
+                    log.error("disconnect failed: %s", ex)
+                    banks.append(BankStatus(item_id, "", "error", ex.error_code, ex.request_id))
+    finally:
+        locks.release()
+    log.info(
+        "disconnected %d of %d connections",
+        sum(b.health == "disconnected" for b in banks),
+        len(banks),
+    )
+    return all(b.health == "disconnected" for b in banks), banks
+
+
+def _delete_backups(services: WorkerServices) -> bool:
+    try:
+        deleted = services.delete_backups()
+    except OSError:
+        log.exception("deleting backups failed")
+        return False
+    log.info("deleted %d backup files", len(deleted))
+    return True
 
 
 def _failure(command: str, code: ExitCode, key: str) -> Outcome:
