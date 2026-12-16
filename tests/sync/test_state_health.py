@@ -51,10 +51,47 @@ def test_excluded_accounts_and_lookups(conn: Any) -> None:
         assert acct in items[item_id].excluded_account_ids
     finally:
         conn.execute("UPDATE account_keys SET included = 1 WHERE account_key = ?", (key,))
-    src = SqlStateSource(conn)
-    code, unofficial = src.account_currency(item_id, acct) or ("", True)
+    tartan = {i.item_id: i for i in SqlStateSource(conn).items()}[item_id]
+    code, unofficial = tartan.currencies[acct]
     assert len(code) == 3 and unofficial is False
-    assert src.account_currency(item_id, "nope") is None
+    assert "nope" not in tartan.currencies
+    hist = tartan.investment_history
+    assert hist is not None and hist.first_stored_at.tzinfo is not None
+    assert (
+        hist.earliest_date
+        == conn.execute(
+            "SELECT MIN(t.date) FROM investment_transactions t"
+            " JOIN accounts a ON a.account_id = t.account_id WHERE a.item_id = ?",
+            (item_id,),
+        ).fetchone()[0]
+    )
+    assert not tartan.resync_transactions
+
+
+def test_including_an_account_again_resyncs_transactions(conn: Any) -> None:
+    key, item_id = conn.execute(
+        "SELECT account_key, item_id FROM accounts WHERE item_id = 'item_platypus' LIMIT 1"
+    ).fetchone()
+    conn.execute(
+        "UPDATE item_products SET last_success_at = '2026-12-10T06:00:00Z'"
+        " WHERE item_id = ? AND product = 'transactions'",
+        (item_id,),
+    )
+    conn.execute(
+        "INSERT INTO resync_markers (created_at, reason, account_key, run_id)"
+        " VALUES ('2026-12-11T09:00:00Z', 'include', ?, NULL)",
+        (key,),
+    )
+    items = {i.item_id: i for i in SqlStateSource(conn).items()}
+    assert items[item_id].resync_transactions
+    # Once transactions synced after the marker, no more resets.
+    conn.execute(
+        "UPDATE item_products SET last_success_at = '2026-12-11T12:00:00Z'"
+        " WHERE item_id = ? AND product = 'transactions'",
+        (item_id,),
+    )
+    items = {i.item_id: i for i in SqlStateSource(conn).items()}
+    assert not items[item_id].resync_transactions
 
 
 def test_parse_utc() -> None:
