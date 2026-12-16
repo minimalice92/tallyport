@@ -3,6 +3,8 @@
 Keep both headings exactly as written, and use only headings, paragraphs, lists, bold,
 italics, inline code, code blocks and links inside them (no tables or images). -->
 
+<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # Tallyport user guide
 
 Tallyport keeps an encrypted copy of your bank data on this PC and brings it up to date on its own. This guide is also in the app: right-click the tray icon and choose **Help**.

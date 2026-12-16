@@ -1,3 +1,5 @@
+<img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # Changelog
 
 All notable changes to Tallyport are recorded here, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
