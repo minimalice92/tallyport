@@ -8,3 +8,4 @@ coverage==7.18.0
 ruff==0.17.7
 mypy==2.4.1
 cyclonedx-bom==9.0.2  # SBOM for releases (owner-approved, Apache-2.0)
+mcp==2.3.0  # MCP conformance tests only, never at runtime (owner-approved, MIT; rule 24)
