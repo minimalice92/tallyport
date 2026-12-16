@@ -8,6 +8,7 @@ import re
 import zipfile
 from pathlib import Path
 
+from tallyport.storage import migrations
 from tallyport.ui import activity, diagnostics
 from tallyport.ui.activity import ResultFilter
 from tallyport.ui.data import NoticeRow, RunItemRow, RunRow, TrayData
@@ -91,7 +92,7 @@ def test_diagnostics_zip(tmp_path: Path, data: TrayData) -> None:
         sync_log = z.read("sync_log.csv").decode()
         assert "ITEM_LOGIN_REQUIRED" in sync_log and "req_fixture_1" in sync_log
         assert "amount" not in sync_log and "mask" not in sync_log
-        assert "schema_version: 1" in z.read("versions.txt").decode()
+        assert f"schema_version: {migrations.LATEST}" in z.read("versions.txt").decode()
         assert "fixture_new_field" in z.read("new_fields.csv").decode()
 
 
