@@ -1,7 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# Connection providers
+# <img src="../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> Connection providers
 
 All Plaid access goes through one interface, `ConnectionProvider` in
 `src/tallyport/contracts/provider.py` (`PROVIDER_CONTRACT_VERSION` 1). The sync
