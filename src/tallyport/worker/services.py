@@ -97,6 +97,16 @@ class WorkerServices(Protocol):
     # --- updates -------------------------------------------------------------------------
     def update_checker(self) -> UpdateChecker: ...
 
+    # --- uninstall (the installer's uninstall-cleanup, contract v4) -----------------------
+    def connection_ids(self) -> list[str]:
+        """item_ids of every connection not yet archived (for --disconnect-banks)."""
+        ...
+
+    def delete_backups(self) -> list[str]:
+        """Delete the backup folder's backup files, only names the backup module (lane F)
+        recognises as backups; return the names deleted. Nothing else is touched."""
+        ...
+
     # --- database maintenance (the worker holds the sync mutex for each) ------------------
     def finish_interrupted_rotation(self) -> bool:
         """Before `open()`: if a key rotation was interrupted, keep only the key that
