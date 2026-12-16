@@ -30,6 +30,7 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 - **Review R4:** no critical findings. Four important ones were fixed: scrypt parameter bounds, crafted or damaged backup files, backups missing a token, and restore dropping newer connections. The minor findings are fixed too.
 - **Contracts v4:** the installer's worker commands.
 - **Contracts v5:** a `purge-account` worker command for excluded accounts, and restore's `drop_newer_connections` option.
+- **Contracts v6:** `ProviderError` is no longer frozen, so it keeps its error code when it passes through a context manager.
 - **Migration 2:** catalog examples now agree with each money column's sign convention (`v_spending`, `v_monthly_by_category`, `v_balances_latest`). Catalog text only; no view columns change.
 - **Build tools:** cyclonedx-bom added, build-only and owner-approved, for the release SBOM.
 

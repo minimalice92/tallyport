@@ -64,7 +64,10 @@ class RawResponse:
     plaid_api_version: str = PLAID_API_VERSION
 
 
-@dataclass(frozen=True)
+# Not frozen: contextlib and the traceback machinery set attributes such as
+# __traceback__ on exceptions, and a frozen dataclass turns that into FrozenInstanceError
+# (losing error_code). eq=False keeps identity equality and hashing, like any exception.
+@dataclass(eq=False)
 class ProviderError(Exception):
     """A Plaid error (or a transport failure, error_code TRANSPORT_ERROR/TIMEOUT)."""
 

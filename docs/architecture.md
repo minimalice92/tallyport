@@ -62,7 +62,7 @@ All Plaid access goes through `ConnectionProvider` (`contracts/provider.py`). Se
 
 ## Contracts and who owns what
 
-`tallyport.contracts.FROZEN_FILES` lists the frozen contracts (`CONTRACT_VERSION` 3; v2 added `rotate-key`; v3 added `rebuild`, `import-upstream`, a retry countdown in progress and run ownership by the worker; v4 added the installer's commands; v5 added `purge-account` and restore's `drop_newer_connections`). Only the coordinating session changes them, and every migration.
+`tallyport.contracts.FROZEN_FILES` lists the frozen contracts (`CONTRACT_VERSION` 3; v2 added `rotate-key`; v3 added `rebuild`, `import-upstream`, a retry countdown in progress and run ownership by the worker; v4 added the installer's commands; v5 added `purge-account` and restore's `drop_newer_connections`; v6 made `ProviderError` a normal, non-frozen exception). Only the coordinating session changes them, and every migration.
 
 | Lane | Milestone | Owns |
 | --- | --- | --- |
