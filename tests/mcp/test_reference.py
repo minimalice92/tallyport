@@ -17,7 +17,7 @@ def test_the_doc_reference_is_current() -> None:
     text = reference.DOC.read_text(encoding="utf-8").replace("\r\n", "\n")
     assert reference.START in text and reference.END in text
     assert reference.updated(text) == text, (
-        "docs/ai-access.md is out of date: run python -m tallyport.mcp.reference --write"
+        f"docs/ai-access.md is out of date: run python -m {reference.__name__} --write"
     )
 
 
