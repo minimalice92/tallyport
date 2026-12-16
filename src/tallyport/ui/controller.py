@@ -13,6 +13,7 @@ import datetime as dt
 import logging
 import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Final, Protocol
 
 from tallyport.contracts.worker import Command, ExitCode, Trigger
@@ -240,9 +241,10 @@ class TrayController:
         on_done: Callable[[JobResult], None] | None = None,
         *,
         quiet: bool = False,
+        extra_files: Sequence[Path] = (),
     ) -> bool:
         """Start any worker command; its failure is told in words (unless `quiet`: the
-        caller tells), then `on_done` runs."""
+        caller tells), then `on_done` runs. `extra_files` are deleted when it ends."""
 
         def done(result: JobResult) -> None:
             self._after_job(result)
@@ -252,7 +254,7 @@ class TrayController:
             if on_done is not None:
                 on_done(result)
 
-        job = self.s.worker.start(list(args), done)
+        job = self.s.worker.start(list(args), done, extra_files=extra_files)
         if job is None:
             self.tell(UserMessage(t("worker.start_failed"), "", "WORKER_START"))
             return False

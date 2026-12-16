@@ -378,6 +378,31 @@ TEXT: Final[Mapping[str, str]] = {
     "help.whats_next": "What's next",
     "help.missing": "The user guide is not included in this copy. You can read it on the "
     "project's web page.",
+    "help.about": "&About…",
+    # --- About (F36) ------------------------------------------------------------------------
+    "about.title": "About {app}",
+    "about.tab": "About",
+    "about.notices": "Third-party notices",
+    "about.notices_missing": "The third-party notices file is not included in this copy. "
+    "It is in the source repository.",
+    "about.version": "Version {version}",
+    "about.provider": "Connects to banks through Plaid: {provider}.",
+    "about.license": "Free software under the {license} license.",
+    "about.source": "Source code: {url}",
+    "about.upstream": "Based on plaid-sync by Matthew Bafford (MIT license).",
+    "about.details": "Versions:",
+    "provider.direct": "Direct, with your own Plaid keys",
+    "provider.hosted": "Hosted",
+    # --- Replace a connection (F38) ---------------------------------------------------------
+    "replace.title": "Match accounts",
+    "replace.intro": "Choose which new account carries on each old account's history, "
+    'names and groups. Choose "No match" to leave an account\'s history on the old '
+    "connection, which is kept as archived.",
+    "replace.col_old": "Old account",
+    "replace.col_new": "New account",
+    "replace.no_match": "No match",
+    "replace.taken_twice": "{account} and {other} are matched to the same new account. "
+    "Choose a different one for one of them.",
     # --- Recovery screen (F31) ------------------------------------------------------------
     "recovery.title": "{app} can't open your data",
     "recovery.body": "The keys {app} keeps in Windows Credential Manager are missing or "
