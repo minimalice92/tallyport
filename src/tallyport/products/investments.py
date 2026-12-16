@@ -33,15 +33,18 @@ from tallyport.contracts.products import (
 )
 from tallyport.contracts.provider import ConnectionProvider, InvestmentWindow, RawResponse
 from tallyport.products.base import (
-    RAW_FIELDS,
     Cancelled,
     Clock,
+    InvestmentHistory,
+    Lookups,
+    NoLookups,
     base_ctx,
     build_rows,
     first_run_today,
     local_now,
     resolve_currency,
     state_allows,
+    table_map,
     unknown_fields,
 )
 
@@ -53,12 +56,9 @@ MAX_PAGES: Final = 100  # 50,000 rows; a guard against a total that never conver
 HOLDINGS = "/investments/holdings/get"
 TRANSACTIONS = "/investments/transactions/get"
 
-_CURRENCY = (
-    FieldMap("currency", "@currency", "TEXT", required=True),
-    FieldMap("currency_exponent", "@currency_exponent", "INTEGER", required=True),
-)
+_CURRENCY: Final = ("currency", "currency_exponent")
 
-SECURITIES_TABLE = TableMap(
+SECURITIES_TABLE = table_map(
     table="securities",
     rows_path="$.securities[*]",
     key=("security_id",),
@@ -70,30 +70,27 @@ SECURITIES_TABLE = TableMap(
         FieldMap("is_cash_equivalent", "$.is_cash_equivalent", "INTEGER", "bool_to_int"),
         FieldMap("close_price", "$.close_price", "TEXT", "decimal_text"),
         FieldMap("close_price_as_of", "$.close_price_as_of", "TEXT", "text"),
-        FieldMap("currency", "@price_currency", "TEXT", "text"),
-        *RAW_FIELDS,
     ),
+    context=("currency",),
 )
 
-HOLDINGS_TABLE = TableMap(
+HOLDINGS_TABLE = table_map(
     table="investment_holdings",
     rows_path="$.holdings[*]",
-    key=("account_id", "security_id", "as_of_date"),
+    key=("account_id", "security_id"),  # + as_of_date (context; check_map wants mapped keys)
     fields=(
         FieldMap("account_id", "$.account_id", "TEXT", "text", required=True),
         FieldMap("security_id", "$.security_id", "TEXT", "text", required=True),
-        FieldMap("as_of_date", "@as_of_date", "TEXT", required=True),
         FieldMap("quantity", "$.quantity", "TEXT", "decimal_text", required=True),
         FieldMap("institution_price", "$.institution_price", "TEXT", "decimal_text"),
         FieldMap("institution_price_as_of", "$.institution_price_as_of", "TEXT", "text"),
         FieldMap("institution_value_minor", "$.institution_value", "INTEGER", "decimal_to_minor"),
         FieldMap("cost_basis_minor", "$.cost_basis", "INTEGER", "decimal_to_minor"),
-        *_CURRENCY,
-        *RAW_FIELDS,
     ),
+    context=("as_of_date", *_CURRENCY),
 )
 
-INVESTMENT_TRANSACTIONS_TABLE = TableMap(
+INVESTMENT_TRANSACTIONS_TABLE = table_map(
     table="investment_transactions",
     rows_path="$.investment_transactions[*]",
     key=("investment_transaction_id",),
@@ -109,14 +106,27 @@ INVESTMENT_TRANSACTIONS_TABLE = TableMap(
         FieldMap("price", "$.price", "TEXT", "decimal_text"),
         FieldMap("amount_minor", "$.amount", "INTEGER", "decimal_to_minor", required=True),
         FieldMap("fees_minor", "$.fees", "INTEGER", "decimal_to_minor"),
-        *_CURRENCY,
-        *RAW_FIELDS,
     ),
+    context=_CURRENCY,
 )
 
 
-def window_for(item: ItemContext, today: dt.date) -> InvestmentWindow:
-    days = FIRST_RUN_DAYS if item.first_run or item.last_success is None else ROLLING_DAYS
+def history_complete(item: ItemContext, history: InvestmentHistory | None) -> bool:
+    """Right after a link Plaid's investment history fills in over a day or more, so
+    the full window is requested until the earliest date stops moving: complete when
+    the earliest stored transaction was first stored on an earlier local day than the
+    last successful sync, i.e. a full-window run on a later day found nothing older.
+    An account with no investment transactions yet keeps the full window."""
+    if history is None or item.last_success is None:
+        return False
+    tz = item.last_success.tzinfo
+    return history.first_stored_at.astimezone(tz).date() < item.last_success.date()
+
+
+def window_for(
+    item: ItemContext, today: dt.date, history: InvestmentHistory | None = None
+) -> InvestmentWindow:
+    days = ROLLING_DAYS if history_complete(item, history) else FIRST_RUN_DAYS
     return InvestmentWindow(start_date=today - dt.timedelta(days=days), end_date=today)
 
 
@@ -128,7 +138,7 @@ def _amount_ctx(base: Mapping[str, Any], obj: Mapping[str, Any]) -> Mapping[str,
 
 def _security_ctx(base: Mapping[str, Any], obj: Mapping[str, Any]) -> Mapping[str, Any]:
     price_currency = obj.get("iso_currency_code") or obj.get("unofficial_currency_code")
-    return dict(base) | {"price_currency": price_currency}
+    return dict(base) | {"currency": None if price_currency is None else str(price_currency)}
 
 
 class InvestmentsModule:
@@ -139,8 +149,9 @@ class InvestmentsModule:
     tables: Sequence[TableMap] = (SECURITIES_TABLE, HOLDINGS_TABLE, INVESTMENT_TRANSACTIONS_TABLE)
     errors: Mapping[str, ErrorAction] = {"ADDITIONAL_CONSENT_REQUIRED": ErrorAction.NOT_APPLICABLE}
 
-    def __init__(self, clock: Clock = local_now) -> None:
+    def __init__(self, clock: Clock = local_now, lookups: Lookups | None = None) -> None:
         self._clock = clock
+        self._lookups: Lookups = lookups or NoLookups()
         # The window fetched per Item, for normalize (fetch and normalize of one bank run
         # in its own thread, one after the other).
         # A window only partly fetched (page guard hit) must not tombstone anything.
@@ -159,7 +170,8 @@ class InvestmentsModule:
     ) -> list[RawResponse]:
         out = [provider.get_holdings(item.access_token)]
         on_page(1, True)
-        window = window_for(item, self._clock().date())
+        history = self._lookups.investment_history(item.item_id)
+        window = window_for(item, self._clock().date(), history)
         offset = 0
         complete = False
         for _ in range(MAX_PAGES):
@@ -187,7 +199,10 @@ class InvestmentsModule:
         now = self._clock()
         with self._lock:
             fetched = self._windows.pop(item.item_id, None)
-        window, complete = fetched or (window_for(item, now.date()), True)
+        window, complete = fetched or (
+            window_for(item, now.date(), self._lookups.investment_history(item.item_id)),
+            True,
+        )
         excluded = item.excluded_account_ids
         securities: dict[str, Mapping[str, Any]] = {}
         holdings: list[Mapping[str, Any]] = []

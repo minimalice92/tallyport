@@ -28,46 +28,42 @@ from tallyport.contracts.products import (
 )
 from tallyport.contracts.provider import ConnectionProvider, RawResponse
 from tallyport.products.base import (
-    RAW_FIELDS,
     Clock,
     base_ctx,
     build_rows,
     local_now,
     resolve_currency,
+    table_map,
     unknown_fields,
 )
 
-ACCOUNTS_TABLE = TableMap(
+ACCOUNTS_TABLE = table_map(
     table="accounts",
     rows_path="$.accounts[*]",
     key=("account_id",),
     fields=(
         FieldMap("account_id", "$.account_id", "TEXT", "text", required=True),
-        FieldMap("item_id", "@item_id", "TEXT", "text", required=True),
         FieldMap("name", "$.name", "TEXT", "text_or_empty"),
         FieldMap("official_name", "$.official_name", "TEXT", "text"),
         FieldMap("mask", "$.mask", "TEXT", "text"),
         FieldMap("type", "$.type", "TEXT", "text_or_empty"),
         FieldMap("subtype", "$.subtype", "TEXT", "text"),
-        *RAW_FIELDS,
     ),
+    context=("item_id",),
 )
 
-BALANCES_TABLE = TableMap(
+BALANCES_TABLE = table_map(
     table="balances",
     rows_path="$.accounts[*]",
-    key=("account_id", "as_of_date"),
+    key=("account_id",),  # + as_of_date (context; check_map wants mapped keys)
     fields=(
         FieldMap("account_id", "$.account_id", "TEXT", "text", required=True),
-        FieldMap("as_of_date", "@as_of_date", "TEXT", required=True),
-        FieldMap("fetched_at", "@fetched_at", "TEXT", required=True),
         FieldMap("current_minor", "$.balances.current", "INTEGER", "decimal_to_minor"),
         FieldMap("available_minor", "$.balances.available", "INTEGER", "decimal_to_minor"),
         FieldMap("limit_minor", "$.balances.limit", "INTEGER", "decimal_to_minor"),
-        FieldMap("currency", "@currency", "TEXT", required=True),
-        FieldMap("currency_exponent", "@currency_exponent", "INTEGER", required=True),
-        *RAW_FIELDS,
     ),
+    # Currency is the balance's own codes; stored so rebuild has the exponent.
+    context=("as_of_date", "fetched_at", "currency", "currency_exponent"),
 )
 
 
