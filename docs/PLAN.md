@@ -987,19 +987,19 @@ M11 AI access is part of 1.0 and runs in lane I alongside M1 to M8, so it does n
 **M1 Data layer (L)**
 
 - [ ] SQLCipher connection layer and key loading; product-module interface and registry, declarative field maps, schema\_drift table, settings registry (F34)
-- [ ] STRICT schema: items, accounts, transactions, balances, liabilities\_credit, recurring\_streams
-- [ ] Normalization in the same transaction as raw JSON writes
-- [ ] Views: transactions, spending, monthly by category, balances, card due, recurring, status; source column on every view; change-tracking columns; liabilities\_loans table; investment tables and v\_holdings\_latest (F24); amounts as integer minor units with currency codes (F27)
-- [ ] Migration runner with pre-migration backup; `rebuild` from raw JSON
-- [ ] Upstream importer (F18); catalog table with docs generator (F20); reader module and query command (F19)
-- [ ] account\_key on accounts and in every view; provider, environment and replacement links on items; the replace-connection cutover rule and override carry-over (F38)
+- [x] STRICT schema: items, accounts, transactions, balances, liabilities\_credit, recurring\_streams
+- [x] Normalization in the same transaction as raw JSON writes
+- [x] Views: transactions, spending, monthly by category, balances, card due, recurring, status; source column on every view; change-tracking columns; liabilities\_loans table; investment tables and v\_holdings\_latest (F24); amounts as integer minor units with currency codes (F27)
+- [x] Migration runner with pre-migration backup; `rebuild` from raw JSON
+- [x] Upstream importer (F18); catalog table with docs generator (F20); reader module and query command (F19)
+- [x] account\_key on accounts and in every view; provider, environment and replacement links on items; the replace-connection cutover rule and override carry-over (F38)
 
 **M2 Secrets and config (M)**
 
-- [ ] Credential Manager store for Plaid secret, access tokens, database key
-- [ ] Settings table replaces the INI file
-- [ ] Log scrubber and tests
-- [ ] Database key rotation
+- [x] Credential Manager store for Plaid secret, access tokens, database key
+- [x] Settings table replaces the INI file
+- [x] Log scrubber and tests
+- [x] Database key rotation
 
 **M3 Sync features (L)**
 
@@ -1012,10 +1012,10 @@ M11 AI access is part of 1.0 and runs in lane I alongside M1 to M8, so it does n
 
 **M4 Scheduling (M)**
 
-- [ ] Headless worker executable with `sync`, `link, relogin, update-accounts, replace, remove, status and` `check-update` commands
-- [ ] Task registration: interval, logon, wake, missed-start catch-up; the worker honours Pause syncing (logs "skipped: paused") and Options changes re-register the task
-- [ ] Mutex and database lock; random start delay; progress.json writer, learned step timings and cancel handling (F32); start-up time measured
-- [ ] Daily release check against GitHub
+- [x] Headless worker executable with `sync`, `link, relogin, update-accounts, replace, remove, status and` `check-update` commands
+- [x] Task registration: interval, logon, wake, missed-start catch-up; the worker honours Pause syncing (logs "skipped: paused") and Options changes re-register the task
+- [x] Mutex and database lock; random start delay; progress.json writer, learned step timings and cancel handling (F32); start-up time measured
+- [x] Daily release check against GitHub
 
 **M5 Tray and window (L)**
 
