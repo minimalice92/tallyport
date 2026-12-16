@@ -91,3 +91,24 @@ def test_help_recovery_and_wizard(wx_app: Any, services: Services) -> None:
     wiz = FirstRunWizard(None, c, UiState())  # built, not run (RunWizard is modal)
     assert len(wiz.pages) >= 4
     wiz.wiz.Destroy()
+
+
+def test_match_and_about(wx_app: Any, services: Services) -> None:
+    from tallyport.contracts.worker import AccountMatch
+    from tallyport.ui.connections import ReplaceModel
+    from tallyport.ui.wxui.about import AboutDialog
+    from tallyport.ui.wxui.connections import MatchDialog
+
+    old = services.data.accounts("item_tartan")
+    m = ReplaceModel.build(
+        "item_tartan", "item_new", old, [AccountMatch(old[0].account_key, "n1", "A", "1", 80)]
+    )
+    dlg = MatchDialog(None, m)
+    dlg.Show()
+    pump(wx_app, 200)
+    assert len(dlg.choices) == len(old)
+    dlg.Destroy()
+    box = AboutDialog(None, services)
+    box.Show()
+    pump(wx_app, 200)
+    box.Destroy()

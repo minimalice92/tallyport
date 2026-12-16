@@ -41,7 +41,10 @@ class HelpDialog(wx.Dialog):  # pragma: no cover (needs a display)
         top.Add(self.topic, 0, wx.RIGHT, gap)
         diag = wx.Button(self, label=t("activity.export"))
         diag.Bind(wx.EVT_BUTTON, lambda _e: export_diagnostics(self, self.c))
-        top.Add(diag)
+        top.Add(diag, 0, wx.RIGHT, gap)
+        about_btn = wx.Button(self, label=t("help.about"))
+        about_btn.Bind(wx.EVT_BUTTON, lambda _e: self._about())
+        top.Add(about_btn)
         root.Add(top, 0, wx.ALL, gap)
         self.html = _Html(self, size=self.FromDIP(wx.Size(620, 460)))
         root.Add(self.html, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, gap)
@@ -51,6 +54,11 @@ class HelpDialog(wx.Dialog):  # pragma: no cover (needs a display)
         root.Add(close, 0, wx.ALIGN_RIGHT | wx.ALL, gap)
         self.SetSizerAndFit(root)
         self._show()
+
+    def _about(self) -> None:
+        from tallyport.ui.wxui.about import AboutDialog
+
+        AboutDialog(self, self.c.s).Show()
 
     def _show(self) -> None:
         self.html.SetPage(helpdoc.help_page(TOPICS[max(0, self.topic.GetSelection())]))

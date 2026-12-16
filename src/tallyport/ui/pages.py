@@ -58,6 +58,7 @@ def attach(app: Any) -> None:  # pragma: no cover (needs a display)
     except Exception:
         log.exception("notifications unavailable")
     c.on_recovery = lambda: wx.CallAfter(recover_running, app)
+    c.on_restore = lambda: wx.CallAfter(restore_running, app)
     state = state_file.load()
     if wizard.needed(state):
         wx.CallAfter(run_wizard, app, state_file)
@@ -83,20 +84,57 @@ def run_wizard(app: Any, state_file: Any) -> None:  # pragma: no cover (needs a 
             page.start_add()
 
 
-def recover_running(app: Any) -> None:  # pragma: no cover (needs a display)
-    """A worker reported the keys unavailable: offer Restore or new Plaid keys, using
-    the live services; then try a sync again."""
-    from tallyport.ui.wxui import recovery
-
-    s = app.services
-    folder = ""
+def _backup_folder(app: Any) -> str:
     try:
-        folder = str(s.settings.get("backup.folder") or "")
+        return str(app.services.settings.get("backup.folder") or "")
     except Exception:
         log.exception("could not read the backup folder")
-    if recovery.ask(None, s, folder) is recovery.Outcome.RETRY:
-        app.controller.leave_recovery()
-        app.controller.sync_now()
+        return ""
+
+
+def _restart(app: Any, *, sync: bool = False) -> None:  # pragma: no cover (display)
+    """Open the services again and put up a new tray; quit if they can't be opened."""
+    from tallyport.ui.app import TrayApp
+
+    services = start_services(app.services.identity)
+    if services is None:
+        app.app.ExitMainLoop()
+        return
+    app.app.tray_app = TrayApp(app.app, services, open_tab="general" if not sync else None)
+    if sync:
+        app.app.tray_app.controller.sync_now()
+
+
+def recover_running(app: Any) -> None:  # pragma: no cover (needs a display)
+    """A worker reported the keys unavailable: close the data, offer Restore or new
+    Plaid keys (recovery screen), then start again and sync."""
+    from tallyport.ui import wiring
+    from tallyport.ui.wxui import recovery
+
+    folder = _backup_folder(app)
+    app.shutdown()
+    kit = wiring.recovery_kit(app.services.identity)
+    if recovery.ask(None, kit, folder) is recovery.Outcome.RETRY:
+        _restart(app, sync=True)
+    else:
+        app.app.ExitMainLoop()
+
+
+def restore_running(app: Any) -> None:  # pragma: no cover (needs a display)
+    """Options → Restore: the restore replaces the database, so the tray closes it
+    first, restores with the recovery kit, and starts again on the restored data."""
+    from tallyport.ui import wiring
+    from tallyport.ui.errors import UserMessage as Msg
+    from tallyport.ui.wxui.dialogs import show_message
+    from tallyport.ui.wxui.secrets import RestoreDialog, run_dialog
+
+    folder = _backup_folder(app)
+    app.shutdown()
+    kit = wiring.recovery_kit(app.services.identity)
+    restored = run_dialog(RestoreDialog(None, kit, folder))
+    _restart(app)
+    if restored:
+        show_message(None, Msg(t("restore.done"), "", is_error=False))
 
 
 def show_help(app: Any, topic: str = "how_to_use") -> None:  # pragma: no cover (display)

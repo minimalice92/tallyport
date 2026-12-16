@@ -348,6 +348,8 @@ TEXT: Final[Mapping[str, str]] = {
     "restore.need_passphrase": "Enter the backup's passphrase.",
     "restore.failed": "The backup could not be restored. Check the passphrase and that the "
     "file is a {app} backup, then try again.",
+    "restore.restart": "To restore, {app} closes your data, restores the backup and opens "
+    "again. Continue?",
     "restore.anyway": "Restore &anyway",
     "backup.error.token_missing": "A backup wasn't made because the sign-in for "
     "{connections} can't be read. Open Connections and re-login to that bank, then back "
@@ -378,6 +380,31 @@ TEXT: Final[Mapping[str, str]] = {
     "help.whats_next": "What's next",
     "help.missing": "The user guide is not included in this copy. You can read it on the "
     "project's web page.",
+    "help.about": "&About…",
+    # --- About (F36) ------------------------------------------------------------------------
+    "about.title": "About {app}",
+    "about.tab": "About",
+    "about.notices": "Third-party notices",
+    "about.notices_missing": "The third-party notices file is not included in this copy. "
+    "It is in the source repository.",
+    "about.version": "Version {version}",
+    "about.provider": "Connects to banks through Plaid: {provider}.",
+    "about.license": "Free software under the {license} license.",
+    "about.source": "Source code: {url}",
+    "about.upstream": "Based on plaid-sync by Matthew Bafford (MIT license).",
+    "about.details": "Versions:",
+    "provider.direct": "Direct, with your own Plaid keys",
+    "provider.hosted": "Hosted",
+    # --- Replace a connection (F38) ---------------------------------------------------------
+    "replace.title": "Match accounts",
+    "replace.intro": "Choose which new account carries on each old account's history, "
+    'names and groups. Choose "No match" to leave an account\'s history on the old '
+    "connection, which is kept as archived.",
+    "replace.col_old": "Old account",
+    "replace.col_new": "New account",
+    "replace.no_match": "No match",
+    "replace.taken_twice": "{account} and {other} are matched to the same new account. "
+    "Choose a different one for one of them.",
     # --- Recovery screen (F31) ------------------------------------------------------------
     "recovery.title": "{app} can't open your data",
     "recovery.body": "The keys {app} keeps in Windows Credential Manager are missing or "
@@ -507,6 +534,22 @@ TEXT: Final[Mapping[str, str]] = {
     "bank connections.",
     "error.NO_ACCOUNTS": "{bank} no longer shares any open accounts.",
     "error.NO_ACCOUNTS.do": "Choose Add or remove accounts for {bank}, or disconnect it.",
+    "error.link_not_saved": "The bank connection was created but couldn't be saved on this "
+    "PC. Don't link this bank again: it would use another of your 10 bank connections. "
+    "Copy details and report it.",
+    "error.link_may_exist": "The connection may have been created. Before linking again, "
+    "wait a minute and check Connections; linking again could use another of your 10 bank "
+    "connections.",
+    "error.link_record_failed": "The bank connection was created and its sign-in saved, but "
+    "the app couldn't record it. Restart the app; don't link this bank again.",
+    # --- Local Link page in the browser (lane C supplies these keys) -----------------------
+    "link.page_title": "Connect a bank",
+    "link.intro": "Click the button to open Plaid Link and choose your bank.",
+    "link.open": "Open Plaid Link",
+    "link.working": "Saving the connection. Keep this tab open.",
+    "link.done": "Done. You can close this tab.",
+    "link.closed": "Link was closed. You can close this tab.",
+    "link.failed": "The connection could not be saved. Return to the app for details.",
     "error.transient": "{bank} could not be reached just now.",
     "error.transient.do": "Nothing to do: {app} tries again on the next sync.",
     "error.unknown": "Something unexpected went wrong with {bank}.",
