@@ -214,6 +214,26 @@ class LinkPage:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _refuse(self, code: int) -> None:
+                """Reply early without leaving the request body unread: on Windows,
+                closing a socket with unread data resets the connection, and the
+                browser may then never see the reply. Drain briefly, then close."""
+                self.close_connection = True
+                declared = self.headers.get("Content-Length") or ""
+                ok = declared.isascii() and declared.isdigit()
+                pending = min(int(declared), MAX_BODY) if ok else 0
+                if pending:
+                    try:
+                        self.connection.settimeout(0.2)
+                        while pending > 0:
+                            chunk = self.rfile.read1(min(pending, 8192))
+                            if not chunk:
+                                break
+                            pending -= len(chunk)
+                    except OSError:
+                        pass
+                self._reply(code)
+
             def do_GET(self) -> None:
                 if self._host_ok() and self.path == f"/{page.path_token}/link.html":
                     self._reply(200, page.html(), "text/html; charset=utf-8")
@@ -227,14 +247,14 @@ class LinkPage:
                     or self.headers.get("Origin") != self._origin()
                     or not (self.headers.get("Content-Type") or "").startswith("application/json")
                 ):
-                    self._reply(404)
+                    self._refuse(404)
                     return
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
                     length = -1
                 if length <= 0 or length > MAX_BODY:
-                    self._reply(413)
+                    self._refuse(413)
                     return
                 try:
                     body = json.loads(self.rfile.read(length))
