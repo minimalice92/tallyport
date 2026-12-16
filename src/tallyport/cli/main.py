@@ -22,7 +22,7 @@ from typing import BinaryIO, Final, TextIO
 
 from tallyport.branding import Identity, identity
 from tallyport.contracts.platform import SecretStore
-from tallyport.mcp import stdio
+from tallyport.mcp import data, stdio
 from tallyport.mcp.server import build_server, reader_opener
 from tallyport.reader import SqlReader, open_reader
 from tallyport.reader import cli as reader_cli
@@ -102,6 +102,7 @@ def main(
             if len(args) > 1:
                 (err or sys.stderr).write("mcp takes no arguments\n")
                 return EXIT_USAGE
+            data.enable_heap_cap()  # this process serves MCP only (see data.enable_heap_cap)
             server = build_server(reader_opener(the_store, path=db_path, ident=ident), ident=ident)
             stdio.serve(server, protocol_in, protocol_out)
             return EXIT_OK

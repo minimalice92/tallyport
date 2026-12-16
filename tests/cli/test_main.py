@@ -17,7 +17,7 @@ import pytest
 
 from tallyport.branding import identity
 from tallyport.cli import main as cli
-from tallyport.mcp import protocol, stdio
+from tallyport.mcp import data, protocol, stdio
 from tallyport.mcp.server import build_server, reader_opener
 from tallyport.mcp.tools import Toolbox
 from tallyport.testing import fixture_db
@@ -57,6 +57,12 @@ SESSION = [
     b"   ",
     req(4, "ping"),
 ]
+
+
+@pytest.fixture(autouse=True)
+def no_heap_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In-process runs must not cap this test process's SQLite heap (it can't be lifted)."""
+    monkeypatch.setattr(data, "enable_heap_cap", lambda: None)
 
 
 def run_mcp(db: Path, tmp_path: Path, payload: bytes) -> tuple[list[dict[str, Any]], int]:
@@ -254,3 +260,15 @@ def test_real_process_writes_only_protocol_to_stdout(db: Path, tmp_path: Path) -
     assert all(r["jsonrpc"] == "2.0" for r in replies)
     assert [r.get("id") for r in replies] == [1, 2, 3, None, None, 4]
     assert proc.stderr == b""
+
+
+def test_mcp_turns_the_heap_cap_on(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(data, "enable_heap_cap", lambda: calls.append(1))
+    run_mcp(db, tmp_path, lines(req(1, "ping")))
+    assert calls == [1]
+    out = io.StringIO()
+    cli.main(["views"], store=store(), db_path=db, local_appdata=str(tmp_path), out=out)
+    assert calls == [1]  # the reader commands don't
