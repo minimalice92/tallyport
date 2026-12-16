@@ -85,6 +85,9 @@ from tallyport.worker.timings import StepTimings
 
 log = logging.getLogger(__name__)
 
+# Lane C's outcome when the access token is saved but the connection could not be
+# recorded in the database: the outcome carries the new item_id (R3).
+LINK_RECORD_FAILED: Final = "LINK_RECORD_FAILED"
 LOCK_WAIT_S: Final = 120.0  # connection commands wait this long for a running sync
 PROCESS_NAME: Final = "worker"
 # Lane B's log setup, named from this package so no app name is written here (rule 25).
@@ -113,6 +116,7 @@ class MessageKey:
     BUSY = "worker.busy"
     LINK_ABANDONED = "worker.link_abandoned"
     LINK_FAILED = "worker.link_failed"
+    LINK_RECORD_FAILED = "worker.link_record_failed"
     BUDGET_EXHAUSTED = "worker.budget_exhausted"
     SECRETS_UNAVAILABLE = "worker.secrets_unavailable"
     SCHEMA_TOO_NEW = "worker.schema_too_new"
@@ -435,13 +439,15 @@ class Worker:
             self.s.finish_run(run_id, RunResult.FAILED.value, "internal error")
             raise
         if out.item_id is None:
-            failed = out.error_code is not None and classify(out.error_code) is not (
-                ErrorAction.LINK_ABANDONED
+            abandoned = out.error_code is None or (
+                classify(out.error_code) is ErrorAction.LINK_ABANDONED
             )
-            # Abandoned is the user's choice, not an error: recorded as cancelled.
+            # Abandoned is the user's choice, not an error: recorded as cancelled. Any
+            # other failure (e.g. LINK_NOT_SAVED, LINK_MAY_EXIST) may leave an Item at
+            # Plaid, so it is FAILED, never "no Item created".
             self.s.finish_run(
                 run_id,
-                (RunResult.FAILED if failed else RunResult.CANCELLED).value,
+                (RunResult.CANCELLED if abandoned else RunResult.FAILED).value,
                 out.error_code or out.exit_status,
             )
             banks = (
@@ -452,14 +458,39 @@ class Worker:
             log.info("link (%s) ended without a connection: %s", mode.value, out.error_code)
             return self._status(
                 command,
-                ExitCode.LINK_ABANDONED,
+                ExitCode.LINK_ABANDONED if abandoned else ExitCode.FAILED,
                 run_id=run_id,
                 item_id=item_id,
                 banks=banks,
-                message_key=MessageKey.LINK_FAILED if failed else MessageKey.LINK_ABANDONED,
+                message_key=MessageKey.LINK_ABANDONED if abandoned else MessageKey.LINK_FAILED,
             )
+        if out.error_code == LINK_RECORD_FAILED:
+            return self._record_link_again(command, mode, run_id, out)
         self.s.finish_run(run_id, RunResult.OK.value, None)
         log.info("link (%s) finished in run %s", mode.value, run_id)
+        return self._status(command, ExitCode.OK, run_id=run_id, item_id=out.item_id)
+
+    def _record_link_again(
+        self, command: Command, mode: LinkMode, run_id: int, out: LinkOutcome
+    ) -> Outcome:
+        """The connection exists and its key is saved, but its items row didn't commit.
+        Try recording the minimal row once more; never link again (rule 3)."""
+        assert out.item_id is not None
+        try:
+            self.s.record_linked_item(run_id, out.item_id)
+        except Exception:
+            log.exception("recording the new connection failed again")
+            self.s.finish_run(run_id, RunResult.FAILED.value, LINK_RECORD_FAILED)
+            return self._status(
+                command,
+                ExitCode.FAILED,
+                run_id=run_id,
+                item_id=out.item_id,
+                banks=[BankStatus(out.item_id, "", "error", LINK_RECORD_FAILED, out.request_id)],
+                message_key=MessageKey.LINK_RECORD_FAILED,
+            )
+        log.info("link (%s): connection recorded on the second try", mode.value)
+        self.s.finish_run(run_id, RunResult.OK.value, None)
         return self._status(command, ExitCode.OK, run_id=run_id, item_id=out.item_id)
 
     def link(self, args: argparse.Namespace) -> Outcome:

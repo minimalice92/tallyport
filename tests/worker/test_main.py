@@ -141,6 +141,8 @@ class Services:
         self.saved_timings: list[tuple[str, str, int, int]] = []
         self.link_calls: list[tuple[LinkMode, str | None]] = []
         self.link_runs: list[int] = []
+        self.recorded_links: list[tuple[int, str]] = []
+        self.record_error: Exception | None = None
         self.link_outcome: LinkOutcome | ProviderError = LinkOutcome(LinkMode.NEW, "item-new")
         self.remaining: int | None = 5
         self.applied: list[Any] = []
@@ -229,6 +231,11 @@ class Services:
         assert self.runs[run_id][2] == "running"  # begun by the worker first
         self.link_runs.append(run_id)
         return Link(self)
+
+    def record_linked_item(self, run_id: int, item_id: str) -> None:
+        self.recorded_links.append((run_id, item_id))
+        if self.record_error is not None:
+            raise self.record_error
 
     def connections_remaining(self) -> int | None:
         return self.remaining
@@ -451,7 +458,7 @@ def test_link_abandoned_and_failed(h: Harness) -> None:
     assert h.run("link") == ExitCode.LINK_ABANDONED
     assert h.status()["banks"][0]["request_id"] == "r9"
     h.svc.link_outcome = LinkOutcome(LinkMode.NEW, None, error_code="INTERNAL_SERVER_ERROR")
-    assert h.run("link") == ExitCode.LINK_ABANDONED
+    assert h.run("link") == ExitCode.FAILED  # an Item may exist: not "abandoned"
     assert h.status()["message_key"] == wm.MessageKey.LINK_FAILED
     h.svc.link_outcome = ProviderError("/link/token/create", "INVALID_API_KEYS")
     assert h.run("link") == ExitCode.INTERNAL
@@ -750,7 +757,7 @@ def test_link_commands_own_their_run(h: Harness) -> None:
     h.svc.link_outcome = LinkOutcome(
         LinkMode.UPDATE_ACCOUNTS, None, error_code="INTERNAL_SERVER_ERROR"
     )
-    assert h.run("update-accounts", "--item", "item-a") == ExitCode.LINK_ABANDONED
+    assert h.run("update-accounts", "--item", "item-a") == ExitCode.FAILED
     assert h.svc.runs[3][2:] == ["failed", "INTERNAL_SERVER_ERROR"]
 
     h.svc.link_outcome = ProviderError("/link/token/get", "LINK_EXPIRED")
@@ -900,3 +907,38 @@ def test_frozen_worker_path(monkeypatch: pytest.MonkeyPatch) -> None:
     assert wm._frozen_worker_path() is None
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert wm._frozen_worker_path() == sys.executable
+
+
+@pytest.mark.parametrize("code", ["LINK_NOT_SAVED", "LINK_MAY_EXIST"])
+def test_link_failures_that_may_leave_an_item_are_failed(h: Harness, code: str) -> None:
+    h.svc.link_outcome = LinkOutcome(LinkMode.NEW, None, error_code=code)
+    assert h.run("link") == ExitCode.FAILED
+    st = h.status()
+    assert st["message_key"] == wm.MessageKey.LINK_FAILED
+    assert st["banks"][0]["error_code"] == code
+    assert len(h.svc.link_calls) == 1  # never linked again
+
+
+def test_link_record_failed_is_recorded_again_once(h: Harness) -> None:
+    h.svc.link_outcome = LinkOutcome(LinkMode.NEW, "item-new", error_code="LINK_RECORD_FAILED")
+    assert h.run("link") == ExitCode.OK
+    assert h.svc.recorded_links == [(1, "item-new")]
+    assert h.svc.runs[1][2:] == ["ok", None]
+    assert h.status()["item_id"] == "item-new"
+    assert len(h.svc.link_calls) == 1
+
+
+def test_link_record_failed_twice_is_reported_not_relinked(h: Harness) -> None:
+    h.svc.link_outcome = LinkOutcome(
+        LinkMode.NEW, "item-new", error_code="LINK_RECORD_FAILED", request_id="r5"
+    )
+    h.svc.record_error = RuntimeError("database locked")
+    assert h.run("link") == ExitCode.FAILED
+    st = h.status()
+    assert st["message_key"] == wm.MessageKey.LINK_RECORD_FAILED
+    assert st["item_id"] == "item-new"
+    assert st["banks"][0]["error_code"] == "LINK_RECORD_FAILED"
+    assert h.svc.recorded_links == [(1, "item-new")]  # one more try, no more
+    assert h.svc.runs[1][2:] == ["failed", "LINK_RECORD_FAILED"]
+    assert len(h.svc.link_calls) == 1  # never linked again
+    assert FakeMutex.held == set()
