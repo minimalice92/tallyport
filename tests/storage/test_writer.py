@@ -501,3 +501,41 @@ def test_closed_account_notice_never_says_none(w: DbSyncWriter) -> None:
     w.conn.execute("UPDATE account_keys SET nickname = ''")
     w.commit_item(update(run, closed_account_ids=["a1"]))
     assert one(w, "SELECT args_json FROM notices")[0] == '{"account": "Checking"}'
+
+
+def test_only_a_transactions_sync_stamps_data_as_of(w: DbSyncWriter) -> None:
+    run = w.begin_run("link", "1.0")
+    w.commit_item(update(run, item_fields=ITEM))  # link recording: item fields only
+    w.commit_item(
+        update(
+            run, NormalizedBatch("accounts", [raw("/accounts/get")], rows={"accounts": [acct()]})
+        )
+    )
+    assert one(w, "SELECT last_synced_at FROM items") == (None,)
+    assert one(w, "SELECT data_as_of FROM v_status WHERE connection_id = 'item1'") == (None,)
+    w.commit_item(update(run, batch({}, cursor="c1")))  # a sync, even one with no news
+    stamped = one(w, "SELECT last_synced_at FROM items")[0]
+    assert stamped is not None
+    assert one(w, "SELECT data_as_of FROM v_status WHERE connection_id = 'item1'") == (stamped,)
+    w.commit_item(update(run, item_fields={"status": "login_required"}))
+    assert one(w, "SELECT last_synced_at FROM items") == (stamped,)
+
+
+def test_minimal_item_row_then_details(w: DbSyncWriter) -> None:
+    run = w.begin_run("link", "1.0")
+    minimal = {"provider": "fake", "plaid_env": "sandbox", "linked_at": "2026-11-30T10:00:00Z"}
+    w.commit_item(update(run, item_fields=minimal))
+    assert one(w, "SELECT provider, plaid_env, linked_at, status, last_synced_at FROM items") == (
+        "fake",
+        "sandbox",
+        "2026-11-30T10:00:00Z",
+        "active",
+        None,
+    )
+    w.commit_item(update(run, item_fields={**ITEM, "institution_id": "ins_1"}))
+    assert one(w, "SELECT institution_name, institution_id, linked_at FROM items") == (
+        "First Platypus Bank",
+        "ins_1",
+        "2026-11-30T10:00:00Z",
+    )
+    assert one(w, "SELECT COUNT(*) FROM items") == (1,)
