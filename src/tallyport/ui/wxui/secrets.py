@@ -132,12 +132,32 @@ class RestoreDialog(_Form):  # pragma: no cover (needs a display)
 
     def _restore(self) -> bool:
         form = RestoreForm(self.file.GetPath(), self.passphrase.GetValue())
-        _info, msg = form.restore(self.s.backup, self.s.keys)
-        if msg is not None:
-            show_message(self, msg)
+        with wx.BusyCursor():
+            out = form.restore(self.s.backup, self.s.keys)
+        if out.confirm is not None:
+            if not confirm_restore_anyway(self, out.confirm):
+                return False
+            with wx.BusyCursor():
+                out = form.restore(self.s.backup, self.s.keys, drop_newer_connections=True)
+        if out.message is not None:
+            show_message(self, out.message)
             return False
+        for warning in out.warnings:
+            show_message(self, warning)
         self.restored = True
         return True
+
+
+def confirm_restore_anyway(parent: Any, text: str) -> bool:  # pragma: no cover (display)
+    """Cancel is the default: restoring drops connections added after the backup."""
+    dlg = wx.MessageDialog(
+        parent, text, t("restore.title"), wx.OK | wx.CANCEL | wx.CANCEL_DEFAULT | wx.ICON_WARNING
+    )
+    dlg.SetOKCancelLabels(t("restore.anyway"), t("button.cancel"))
+    try:
+        return bool(dlg.ShowModal() == wx.ID_OK)
+    finally:
+        dlg.Destroy()
 
 
 def run_dialog(dlg: wx.Dialog) -> bool:  # pragma: no cover (needs a display)

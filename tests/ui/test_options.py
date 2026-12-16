@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -244,13 +244,32 @@ def test_passphrase_form() -> None:
     sf.typed(None, "x")  # no key service: nothing to note
 
 
-class Backup:
-    def __init__(self, fail: bool = False) -> None:
-        self.fail = fail
+class Newer(Exception):
+    glossary_key = "backup.restore.newer_connections"
 
-    def restore(self, path: Path, passphrase: str) -> BackupInfo:
-        if self.fail:
-            raise ValueError("wrong passphrase")
+    def __init__(self, names: list[str]) -> None:
+        super().__init__("newer")
+        self.connections = names
+
+
+class Busy(Exception):
+    glossary_key = "backup.restore.busy"
+
+
+class Backup:
+    def __init__(self, fail: Exception | None = None, newer: list[str] | None = None) -> None:
+        self.fail = fail
+        self.newer = newer
+        self.last_warnings: list[str] = []
+
+    def restore(
+        self, path: Path, passphrase: str, *, drop_newer_connections: bool = False
+    ) -> BackupInfo:
+        if self.fail is not None:
+            raise self.fail
+        if self.newer and not drop_newer_connections:
+            raise Newer(self.newer)
+        self.last_warnings = ["backup.restore.client_id_mismatch"]
         return BackupInfo(path, dt.datetime.now(dt.UTC), 1, 1, "0.0.0", 3)
 
 
@@ -258,15 +277,34 @@ def test_restore_form(tmp_path: Path) -> None:
     f = tmp_path / "b.bak"
     f.write_bytes(b"x")
     k = Keys()
-    info, msg = sf.RestoreForm(str(f), "secret words").restore(Backup(), k)
-    assert msg is None and info is not None and info.item_count == 3
+    out = sf.RestoreForm(str(f), "secret words").restore(Backup(), k)
+    assert out.message is None and out.info is not None and out.info.item_count == 3
+    assert "Plaid keys" in out.warnings[0].text
     assert "secret words" in k.noted
-    _, msg = sf.RestoreForm(str(f), "x").restore(Backup(fail=True), k)
-    assert msg is not None and msg.error_code == "RESTORE_ValueError"
-    _, msg = sf.RestoreForm("", "").restore(Backup(), k)
-    assert msg is not None and not msg.is_error
-    _, msg = sf.RestoreForm(str(f), "x").restore(None, k)
-    assert msg is not None and msg.error_code == "NO_BACKUP"
+    out = sf.RestoreForm(str(f), "x").restore(Backup(fail=ValueError("wrong")), k)
+    assert out.message is not None and out.message.error_code == "RESTORE_ValueError"
+    out = sf.RestoreForm(str(f), "x").restore(Backup(fail=Busy()), k)
+    assert out.message is not None and "in use" in out.message.text
+    out = sf.RestoreForm("", "").restore(Backup(), k)
+    assert out.message is not None and not out.message.is_error
+    out = sf.RestoreForm(str(f), "x").restore(None, k)
+    assert out.message is not None and out.message.error_code == "NO_BACKUP"
+    backup = Backup(newer=["Tartan", "Gym Bank"])
+    out = sf.RestoreForm(str(f), "x").restore(backup, k)
+    assert out.confirm is not None and "Tartan, Gym Bank" in out.confirm and out.info is None
+    out = sf.RestoreForm(str(f), "x").restore(backup, k, drop_newer_connections=True)
+    assert out.info is not None
+
+
+def test_backup_error_words() -> None:
+    class Missing(Exception):
+        glossary_key = "backup.error.token_missing"
+        connections: ClassVar[list[str]] = ["Tartan"]
+
+    msg = sf.backup_error(Missing(), "backup.failed", "BACKUP")
+    assert "Tartan" in msg.text and msg.error_code == "BACKUP_Missing"
+    plain = sf.backup_error(OSError("disk"), "backup.failed", "BACKUP")
+    assert "free space" in plain.text
 
 
 def test_settings_cover_registry() -> None:
