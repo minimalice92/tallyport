@@ -40,7 +40,7 @@ from tallyport.contracts.worker import (
 )
 from tallyport.storage.keys import KeyMissing
 from tallyport.storage.migrator import SchemaTooNew
-from tallyport.testing.fakes import FakeMutex
+from tallyport.testing.fakes import FakeMutex, FakeScheduler
 from tallyport.worker import main as wm
 from tallyport.worker import schedule as sch
 from tallyport.worker.cancel import request_cancel
@@ -112,7 +112,7 @@ class Link:
         self.svc.link_calls.append((mode, item_id))
         open_browser("http://127.0.0.1:1/x/link.html")
         out = self.svc.link_outcome
-        if isinstance(out, ProviderError):
+        if isinstance(out, Exception):
             raise out
         return out
 
@@ -140,6 +140,7 @@ class Services:
         self.cancel_mid_run = False
         self.saved_timings: list[tuple[str, str, int, int]] = []
         self.link_calls: list[tuple[LinkMode, str | None]] = []
+        self.link_runs: list[int] = []
         self.link_outcome: LinkOutcome | ProviderError = LinkOutcome(LinkMode.NEW, "item-new")
         self.remaining: int | None = 5
         self.applied: list[Any] = []
@@ -149,6 +150,10 @@ class Services:
         self.opened = self.closed = False
         self.open_error: BaseException | None = None
         self.timings_error = False
+        self.connections = ["item-a", "item-b"]
+        self.remove_errors: dict[str, ProviderError] = {}
+        self.backups_deleted: list[str] = []
+        self.backup_error: Exception | None = None
         self.calls: list[str] = []
         self.rotation_pending = False
         self.rotate_error: Exception | None = None
@@ -220,7 +225,9 @@ class Services:
     def bank_statuses(self) -> list[BankStatus]:
         return [BankStatus("item-a", "Example Bank", "ok")]
 
-    def link_session(self) -> Link:
+    def link_session(self, run_id: int) -> Link:
+        assert self.runs[run_id][2] == "running"  # begun by the worker first
+        self.link_runs.append(run_id)
         return Link(self)
 
     def connections_remaining(self) -> int | None:
@@ -234,6 +241,18 @@ class Services:
 
     def remove_connection(self, item_id: str, *, keep_data: bool) -> None:
         self.removed.append((item_id, keep_data))
+        if item_id in self.remove_errors:
+            raise self.remove_errors[item_id]
+
+    def connection_ids(self) -> list[str]:
+        assert IDENT.mutex_sync in FakeMutex.held  # disconnects run under the sync lock
+        return list(self.connections)
+
+    def delete_backups(self) -> list[str]:
+        if self.backup_error is not None:
+            raise self.backup_error
+        self.backups_deleted = ["backup-1.tpbak"]
+        return list(self.backups_deleted)
 
     def update_checker(self) -> Checker:
         return Checker(self)
@@ -262,9 +281,12 @@ class Harness:
             now=lambda: self.now,
             rng=random.Random(1),
             open_browser=self.browsed.append,
+            scheduler=lambda ident: self.scheduler,
+            worker_path=lambda: r"C:\Apps\acme-worker.exe",
             progress_ticker=False,
         )
         self.status_path = tmp_path / "status.json"
+        self.scheduler = FakeScheduler()
 
     def run(self, *argv: str, status: bool = True) -> int:
         args = list(argv) + (["--status-file", str(self.status_path)] if status else [])
@@ -712,3 +734,169 @@ def test_import_upstream_missing_files_are_usage_errors(h: Harness) -> None:
     assert h.run(*args) == ExitCode.USAGE
     assert not any(c.startswith("import:") for c in h.svc.calls)
     assert h.run("import-upstream", "--ini", "x") == ExitCode.USAGE
+
+
+def test_link_commands_own_their_run(h: Harness) -> None:
+    assert h.run("link") == ExitCode.OK
+    assert h.svc.link_runs == [1]
+    assert h.svc.runs[1] == ["link", False, "ok", None]
+    assert h.status()["run_id"] == 1
+
+    h.svc.link_outcome = LinkOutcome(LinkMode.RELOGIN, None, exit_status="requires_credentials")
+    assert h.run("relogin", "--item", "item-a") == ExitCode.LINK_ABANDONED
+    assert h.svc.runs[2] == ["link", False, "cancelled", "requires_credentials"]
+    assert h.status()["run_id"] == 2
+
+    h.svc.link_outcome = LinkOutcome(
+        LinkMode.UPDATE_ACCOUNTS, None, error_code="INTERNAL_SERVER_ERROR"
+    )
+    assert h.run("update-accounts", "--item", "item-a") == ExitCode.LINK_ABANDONED
+    assert h.svc.runs[3][2:] == ["failed", "INTERNAL_SERVER_ERROR"]
+
+    h.svc.link_outcome = ProviderError("/link/token/get", "LINK_EXPIRED")
+    assert h.run("replace", "--old-item", "item-a") == ExitCode.LINK_ABANDONED
+    assert h.svc.runs[4][2:] == ["cancelled", "LINK_EXPIRED"]
+
+    h.svc.link_outcome = ProviderError("/link/token/create", "INVALID_API_KEYS")
+    assert h.run("link") == ExitCode.INTERNAL
+    assert h.svc.runs[5][2:] == ["failed", "INVALID_API_KEYS"]
+
+    h.svc.link_outcome = RuntimeError("crash")  # type: ignore[assignment]
+    assert h.run("link") == ExitCode.INTERNAL
+    assert h.svc.runs[6][2:] == ["failed", "internal error"]
+    assert all(r[2] != "running" for r in h.svc.runs.values())  # every run finished
+
+
+def test_budget_refusal_begins_no_run(h: Harness) -> None:
+    h.svc.remaining = 0
+    assert h.run("link") == ExitCode.BUDGET_EXHAUSTED
+    assert h.svc.runs == {}
+
+
+# --- installer commands (contract v4) ---------------------------------------------------
+
+
+class RefusingScheduler(FakeScheduler):
+    def register(self, schedule: Any, worker_path: str) -> None:
+        from tallyport.platform.windows import SchedulerError
+
+        raise SchedulerError("schtasks /create failed with exit 1")
+
+    def unregister(self) -> bool:
+        from tallyport.platform.windows import SchedulerError
+
+        raise SchedulerError("schtasks /delete failed with exit 5")
+
+
+def test_register_task_uses_settings(h: Harness) -> None:
+    h.svc.settings.set("schedule.times", ["07:15"])
+    assert h.run("register-task") == ExitCode.OK
+    assert h.scheduler.schedule is not None
+    assert h.scheduler.schedule.times == (dt.time(7, 15),)
+    assert h.scheduler.worker_path == r"C:\Apps\acme-worker.exe"
+    assert h.status()["message_key"] == wm.MessageKey.TASK_REGISTERED
+    assert h.svc.closed
+
+
+@pytest.mark.parametrize("error", [KeyMissing("x"), ServicesNotWired("x"), FileNotFoundError("db")])
+def test_register_task_before_the_database_exists_uses_defaults(
+    h: Harness, error: Exception
+) -> None:
+    h.svc.open_error = error
+    assert h.run("register-task") == ExitCode.OK
+    assert h.scheduler.schedule is not None
+    assert len(h.scheduler.schedule.times) == 4  # D5 defaults
+
+
+def test_register_task_with_broken_times_falls_back_to_defaults(h: Harness) -> None:
+    h.svc.settings.set("schedule.times", ["junk"])
+    assert h.run("register-task") == ExitCode.OK
+    assert h.scheduler.schedule is not None and len(h.scheduler.schedule.times) == 4
+
+
+def test_register_task_failures(h: Harness) -> None:
+    h.scheduler = RefusingScheduler()
+    assert h.run("register-task") == ExitCode.FAILED
+    assert h.status()["message_key"] == wm.MessageKey.TASK_FAILED
+    h.env.worker_path = lambda: None  # running from source
+    assert h.run("register-task") == ExitCode.USAGE
+
+
+def test_unregister_task_succeeds_when_absent_and_needs_no_database(h: Harness) -> None:
+    h.svc.open_error = KeyMissing("x")
+    assert h.run("unregister-task") == ExitCode.OK  # nothing registered: still OK
+    h.scheduler.register(sch.schedule_from_settings(h.svc.settings), "w.exe")
+    assert h.run("unregister-task") == ExitCode.OK
+    assert not h.scheduler.is_registered()
+    assert h.status()["message_key"] == wm.MessageKey.TASK_UNREGISTERED
+    assert not h.svc.opened
+    h.scheduler = RefusingScheduler()
+    assert h.run("unregister-task") == ExitCode.FAILED
+
+
+def test_uninstall_cleanup_by_default_touches_no_bank_and_no_backup(h: Harness) -> None:
+    h.scheduler.register(sch.schedule_from_settings(h.svc.settings), "w.exe")
+    assert h.run("uninstall-cleanup") == ExitCode.OK
+    assert not h.scheduler.is_registered()
+    assert h.svc.removed == [] and h.svc.backups_deleted == []
+    assert not h.svc.opened  # nothing asked of the database
+    assert h.status()["message_key"] == wm.MessageKey.CLEANUP_DONE
+
+
+def test_uninstall_cleanup_disconnects_and_deletes_when_ticked(h: Harness) -> None:
+    h.svc.remove_errors = {"item-b": ProviderError("/item/remove", "ITEM_NOT_FOUND")}
+    assert h.run("uninstall-cleanup", "--disconnect-banks", "--delete-backups") == ExitCode.OK
+    assert h.svc.removed == [("item-a", True), ("item-b", True)]
+    assert h.svc.backups_deleted == ["backup-1.tpbak"]
+    assert [b["health"] for b in h.status()["banks"]] == ["disconnected", "disconnected"]
+    assert FakeMutex.held == set() and h.svc.closed
+
+
+def test_uninstall_cleanup_partial_failures(h: Harness) -> None:
+    h.svc.remove_errors = {
+        "item-a": ProviderError("/item/remove", "INTERNAL_SERVER_ERROR", request_id="r1")
+    }
+    assert h.run("uninstall-cleanup", "--disconnect-banks") == ExitCode.PARTIAL
+    st = h.status()
+    assert st["message_key"] == wm.MessageKey.CLEANUP_PARTIAL
+    assert st["banks"][0]["error_code"] == "INTERNAL_SERVER_ERROR"
+    assert st["banks"][0]["request_id"] == "r1"
+    assert [r[0] for r in h.svc.removed] == ["item-a", "item-b"]  # one try each, never retried
+
+    h.svc.remove_errors = {}
+    h.svc.backup_error = OSError("locked")
+    assert h.run("uninstall-cleanup", "--delete-backups") == ExitCode.PARTIAL
+
+
+def test_uninstall_cleanup_when_database_or_task_unavailable(h: Harness) -> None:
+    h.svc.open_error = KeyMissing("x")
+    assert h.run("uninstall-cleanup", "--disconnect-banks") == ExitCode.PARTIAL
+    assert h.svc.removed == []
+    h.scheduler = RefusingScheduler()
+    assert h.run("uninstall-cleanup", "--disconnect-banks") == ExitCode.FAILED
+    h.svc.open_error = None
+    assert h.run("uninstall-cleanup") == ExitCode.FAILED
+
+
+def test_uninstall_cleanup_waits_for_a_running_sync(h: Harness) -> None:
+    other = FakeMutex(IDENT.mutex_sync)
+    other.acquire()
+    assert h.run("uninstall-cleanup", "--disconnect-banks") == ExitCode.PARTIAL
+    assert h.svc.removed == []
+    other.release()
+
+
+def test_registry_defaults_store() -> None:
+    d = wm.RegistryDefaults()
+    assert d.get("schedule.at_logon") is True
+    with pytest.raises(RuntimeError):
+        d.set("schedule.at_logon", False)
+    d.restore_defaults()
+    assert d.export() == {} and d.import_({"a": 1}) == ["a"]
+
+
+def test_frozen_worker_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert wm._frozen_worker_path() is None
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert wm._frozen_worker_path() == sys.executable
