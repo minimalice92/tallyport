@@ -212,3 +212,18 @@ def test_controller_holds_syncs(services: Any) -> None:
     ctl.release_syncs()
     assert "sync-test" not in FakeMutex.held
     assert ctl.sync_now(trigger=Trigger.LINK)
+
+
+def test_purge_helpers(data: TrayData) -> None:
+    accounts = data.accounts("item_tartan")
+    a = accounts[0]
+    assert c.purge_args(a.account_key) == ["purge-account", "--account-key", a.account_key]
+    assert not c.can_purge(dataclasses.replace(a, included=True))
+    excluded = dataclasses.replace(a, included=False)
+    assert c.can_purge(excluded)
+    text = c.purge_confirmation(excluded)
+    assert "permanent" in text and c.account_label(a) in text
+    before = [dataclasses.replace(x, included=True) for x in accounts]
+    after = [excluded, *before[1:]]
+    assert [x.account_key for x in c.newly_excluded(before, after)] == [a.account_key]
+    assert c.newly_excluded(after, after) == []
