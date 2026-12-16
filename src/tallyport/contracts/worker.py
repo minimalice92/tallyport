@@ -47,6 +47,18 @@ class Command(StrEnum):
     # --ini PATH --db PATH --status-file F [--secure-delete] : one-time import from
     # plaid-sync (F18); calls the provider's get_item per imported token. Added in v3.
     IMPORT_UPSTREAM = "import-upstream"
+    # The installer's calls (lane H). Added in v4.
+    # register-task --status-file F : (re-)register the scheduled task from settings.
+    REGISTER_TASK = "register-task"
+    # unregister-task --status-file F : remove the scheduled task; succeeds if absent.
+    UNREGISTER_TASK = "unregister-task"
+    # uninstall-cleanup --status-file F [--disconnect-banks] [--delete-backups] :
+    # unregister the task; with --disconnect-banks call the provider's remove for every
+    # connection (the user ticked it; irreversible, never a default); with
+    # --delete-backups delete the backup folder's backup files (only names the backup
+    # module recognises). Deleting the database, logs and Credential Manager entries
+    # is the installer's own step after this returns.
+    UNINSTALL_CLEANUP = "uninstall-cleanup"
 
 
 class Trigger(StrEnum):
