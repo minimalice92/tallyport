@@ -1,4 +1,6 @@
-# Decision records
+<p align="center"><img src="../../assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">Decision records</h1>
 
 One record per significant decision. The plan (`docs/PLAN.md`, Decisions) holds the summary table.
 

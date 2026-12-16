@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Troubleshooting
+<p align="center"><img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">Troubleshooting</h1>
 
 Start in the app: open **Activity**, select the line, and follow its "What to do". Every error message has **Copy details**, which copies the error code and Plaid's request ID and nothing else. Those two are safe to put in a bug report; amounts, account numbers, logs you haven't checked and keys are not.
 

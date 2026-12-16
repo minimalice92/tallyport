@@ -1,5 +1,7 @@
 
-# Contributor Covenant Code of Conduct
+<p align="center"><img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">Contributor Covenant Code of Conduct</h1>
 
 ## Our Pledge
 

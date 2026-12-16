@@ -1,4 +1,6 @@
-# D2: GUI toolkit
+<p align="center"><img src="../../assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">D2: GUI toolkit</h1>
 
 Status: settled, 2026-12-14
 

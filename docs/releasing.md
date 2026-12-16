@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Releasing
+<p align="center"><img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">Releasing</h1>
 
 For maintainers. A release is built only by CI from a tag on the main repository; nobody uploads a locally built executable. This page is the checklist; the build itself is `packaging/build.py` and the packaging workflow (proposed in `packaging/ci-proposal.yml`, added to `.github/workflows/` by the coordinator).
 

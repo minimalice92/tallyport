@@ -1,4 +1,6 @@
-# Changelog
+<p align="center"><img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">Changelog</h1>
 
 All notable changes to Tallyport are recorded here, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
