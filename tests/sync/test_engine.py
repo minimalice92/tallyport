@@ -383,15 +383,16 @@ def test_writer_failure_fails_only_that_bank() -> None:
 def test_closed_and_excluded_accounts() -> None:
     gone = "acct-no-longer-returned"
     excluded = "ovBB5NEKbPcbQg7pX7R3TPbdd4oLpJCX94qe7"
+    deselected = "acct-deselected-in-update-mode"  # excluded, no longer returned
     state = bank_state(
         "b1",
-        open_account_ids=frozenset({gone, excluded}),
-        excluded_account_ids=frozenset({excluded}),
+        open_account_ids=frozenset({gone, excluded, deselected}),
+        excluded_account_ids=frozenset({excluded, deselected}),
     )
     eng, writer, _ = make({"b1": good_bank()}, [state])
     run(eng)
     fresh = writer.commits[0]
-    assert fresh.closed_account_ids == [gone]
+    assert fresh.closed_account_ids == [gone]  # the excluded one is never closed
     assert excluded not in {
         r["account_id"] for r in batch(fresh, "transactions").rows["transactions"]
     }
