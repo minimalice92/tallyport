@@ -477,3 +477,84 @@ def test_thin_keeps_ends() -> None:
     assert len(got) == 60 and got[0]["i"] == 0 and got[-1]["i"] == 999
     assert tools.thin(pts[:5], 60) == pts[:5]
     assert tools.thin(pts, 1) == [pts[-1]]
+
+
+# --- R8 findings ----------------------------------------------------------------------------
+
+
+def test_no_error_oracle_on_hidden_rows(make_toolbox: MakeToolbox) -> None:
+    """A predicate that raises only on hidden rows must never see them, in any view:
+    hidden-true and hidden-false probes behave the same (no error)."""
+    box, _, _ = make_toolbox({"ai.hidden_groups": ["Family"], "ai.allow_sql": True})
+    views = text_of(box, "sql", {"query": "SELECT 1 AS x"})  # sql works
+    assert views
+    hidden = {"account_group": "'Family'", "account_key": "'acct_family0001'"}
+    absent = {"account_group": "'NoSuchGroup'", "account_key": "'acct_nosuchkey'"}
+    with data.session(box.opener) as s:
+        names = {v: s.reader.describe(v) for v in s.reader.views()}
+    probed = 0
+    for view, entries in names.items():
+        columns = {e["column_name"] for e in entries}
+        for column in ("account_group", "account_key"):
+            if column not in columns:
+                continue
+            outcomes = []
+            for value in (hidden[column], absent[column]):
+                sql = (
+                    f"SELECT count(*) AS n FROM {view} WHERE"
+                    f" CASE WHEN {column} = {value} THEN json('x') ELSE 1 END"
+                )
+                outcomes.append(box.call_tool("sql", {"query": sql}).is_error)
+            assert outcomes == [False, False], (view, column)
+            probed += 1
+    assert probed >= 15
+
+
+@pytest.mark.parametrize(("name", "args"), SAMPLE_CALLS)
+def test_huge_inputs_stay_small(make_toolbox: MakeToolbox, name: str, args: dict[str, Any]) -> None:
+    box, _, _ = make_toolbox({"ai.allow_sql": True})
+    huge = "Z" * 200_000
+    for extra in ({"account": huge}, {huge: 1}, {"name": huge}, {"cursor": "9" * 200_000}):
+        res = box.call_tool(name, {**args, **extra})
+        assert len(res.text) <= results.MAX_CHARS
+        assert len(res.text) < 1000 or not res.is_error
+    res = box.call_tool("sql", {"query": "SELECT " + huge})
+    assert res.is_error and len(res.text) < 1000
+    res = box.call_tool("sql", {"query": "SELECT " + "Z" * 19_000})
+    assert res.is_error and len(res.text) < 1000
+
+
+def test_user_sql_memory_is_bounded(make_toolbox: MakeToolbox) -> None:
+    box, _, _ = make_toolbox({"ai.allow_sql": True})
+    for sql in (
+        "SELECT zeroblob(5e8) AS a, zeroblob(5e8) AS b",
+        "SELECT length(printf('%.*c', 600000000, 'x'))",
+    ):
+        res = box.call_tool("sql", {"query": sql})
+        assert res.is_error and "too much memory" in res.text
+    assert not box.call_tool("sql", {"query": "SELECT 1"}).is_error  # still fine after
+    wide = "SELECT " + ", ".join(f"{i} AS c{i}" for i in range(150))
+    res = box.call_tool("sql", {"query": wide})
+    assert res.is_error and "columns" in res.text
+    long_cells = text_of(box, "sql", {"query": "SELECT printf('%.*c', 5000, 'y') AS s"})
+    assert len(long_cells) < 1000
+    dupes = text_of(box, "sql", {"query": "SELECT 1, 1, 'a' AS x"})
+    assert "1\t1\ta" in dupes
+
+
+def test_ai_access_off_hides_tools_and_resources(make_toolbox: MakeToolbox) -> None:
+    box, _, _ = make_toolbox({"ai.enabled": False})
+    assert box.tool_definitions() == [] and box.resource_list() == []
+    assert "turned off" in box.read_resource(box.catalog_uri)[1]
+
+
+def test_hidden_groups_ignore_case(make_toolbox: MakeToolbox) -> None:
+    box, _, _ = make_toolbox({"ai.hidden_groups": ["FAMILY"]})
+    assert "Household" not in text_of(box, "accounts")
+
+
+def test_oversized_cursor_offset(make_toolbox: MakeToolbox) -> None:
+    box, _, _ = make_toolbox()
+    key = results.filter_key({})
+    res = box.call_tool("transactions", {"cursor": f"{'9' * 20}~{key}"})
+    assert res.is_error and "different query" in res.text

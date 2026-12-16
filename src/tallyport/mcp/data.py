@@ -27,7 +27,7 @@ from typing import Any, Final
 from tallyport.branding import Identity, identity
 from tallyport.config.settings_store import DbSettingsStore
 from tallyport.contracts.platform import SecretUnavailable
-from tallyport.reader import NotAllowed, SqlReader
+from tallyport.reader import NotAllowed, ReaderError, SqlReader
 from tallyport.storage import migrations
 from tallyport.storage.cipher import DatabaseBusy, WrongKeyError
 from tallyport.storage.db import Conn
@@ -46,6 +46,12 @@ _READ: Final = 20
 _STATUS_VIEW: Final = "v_status"
 
 _SCHEMA_NAMES: Final = frozenset({"main", "temp", "temporary"})
+
+# User SQL: at most this many columns, each cut to this many characters inside SQLite
+# (so a huge value such as zeroblob(5e8) is never built), and SQLite's heap is capped.
+USER_SQL_MAX_COLUMNS: Final = 100
+USER_SQL_CELL_CHARS: Final = 500
+HEAP_LIMIT_BYTES: Final = 256 * 1024 * 1024
 
 ReaderOpener = Callable[[], SqlReader]
 
@@ -81,10 +87,10 @@ def shadow_filter(view: str, columns: Sequence[str], hidden: Sequence[str]) -> s
     groups = ",".join(_quote(g) for g in hidden)
     visible_keys = (
         "(SELECT k.account_key FROM main.account_keys k"  # noqa: S608 (fixed columns; values are bound)
-        f" WHERE k.account_group IS NULL OR k.account_group NOT IN ({groups}))"
+        f" WHERE k.account_group IS NULL OR k.account_group COLLATE NOCASE NOT IN ({groups}))"
     )
     if "account_group" in columns:
-        return f"account_group IS NULL OR account_group NOT IN ({groups})"
+        return f"account_group IS NULL OR account_group COLLATE NOCASE NOT IN ({groups})"
     if "account_key" in columns:
         return f"account_key IS NULL OR account_key IN {visible_keys}"
     if view == _STATUS_VIEW and "connection_id" in columns:
@@ -167,8 +173,12 @@ class GuardedReader(SqlReader):
             cols = [d[0] for d in cur.description or ()]
             cur.close()
             where = shadow_filter(v, cols, self.hidden_groups)
+            # LIMIT -1 is a barrier: SQLite never pushes an outer WHERE into a subquery
+            # with a LIMIT, so a user's predicate only ever sees rows the filter kept.
+            # Without it, a predicate that raises an error on hidden rows is an oracle.
             stmts.append(
-                f'CREATE TEMP VIEW "{v}" AS SELECT * FROM main."{v}" WHERE {where}'  # noqa: S608
+                f'CREATE TEMP VIEW "{v}" AS SELECT * FROM'  # noqa: S608
+                f' (SELECT * FROM main."{v}" WHERE {where} LIMIT -1)'
             )
         # The file is opened mode=ro, so main can't change; query_only is lifted only
         # while the temp-schema views are made, then restored.
@@ -195,6 +205,34 @@ class GuardedReader(SqlReader):
         ):
             return _DENY
         return super()._authorize(action, arg1, arg2, db, source)
+
+    def user_query(
+        self, sql: str, *, offset: int, limit: int, timeout_s: float
+    ) -> tuple[list[str], list[list[Any]], bool]:
+        """Run one user SELECT: (column names, rows, whether more rows follow)."""
+        self.check_user_sql(sql)
+        self._view_names()
+        self.conn.set_authorizer(self._authorize)
+        try:
+            cur = self.conn.execute(f"SELECT * FROM (\n{sql}\n) LIMIT 0")  # noqa: S608
+            names = [str(d[0]) for d in cur.description or ()]
+            cur.close()
+        except Exception as ex:
+            text = str(ex)
+            if "not authorized" in text or "prohibited" in text:
+                raise NotAllowed("only reading views is allowed") from None
+            raise ReaderError(f"query failed: {text[:200]}") from None
+        finally:
+            self.conn.set_authorizer(None)
+        if len(names) > USER_SQL_MAX_COLUMNS:
+            raise ReaderError(f"query failed: more than {USER_SQL_MAX_COLUMNS} columns")
+        cols = ", ".join(f"c{i}" for i in range(len(names)))
+        cells = ", ".join(f"substr(c{i}, 1, {USER_SQL_CELL_CHARS})" for i in range(len(names)))
+        wrapped = f"WITH u({cols}) AS (\n{sql}\n) SELECT {cells} FROM u LIMIT ? OFFSET ?"  # noqa: S608
+        rows = [
+            list(r.values()) for r in self.query(wrapped, [limit + 1, offset], timeout_s=timeout_s)
+        ]
+        return names, rows[:limit], len(rows) > limit
 
     def check_user_sql(self, sql: str) -> None:
         """Refuse SQL that names anything but views and its own CTEs.
@@ -280,6 +318,14 @@ def open_base(opener: ReaderOpener, ident: Identity) -> SqlReader:
         raise _needs_app(ident) from None
 
 
+def limit_heap(conn: Conn) -> None:
+    """Cap SQLite's heap. hard_heap_limit is per process (and per SQLite library:
+    SQLCipher's copy, not the standard sqlite3 module); it is only ever lowered."""
+    current = int(conn.execute("PRAGMA hard_heap_limit").fetchone()[0])
+    if current == 0 or current > HEAP_LIMIT_BYTES:
+        conn.execute(f"PRAGMA hard_heap_limit = {HEAP_LIMIT_BYTES}")
+
+
 @contextmanager
 def session(opener: ReaderOpener, *, ident: Identity | None = None) -> Iterator[Session]:
     """Open the data read-only for one request; always closes it."""
@@ -287,6 +333,7 @@ def session(opener: ReaderOpener, *, ident: Identity | None = None) -> Iterator[
     base = open_base(opener, ident)
     try:
         try:
+            limit_heap(base.conn)
             version = migrations.current_version(base.conn)
             settings = read_ai_settings(base.conn)
         except Exception as ex:
