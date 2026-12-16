@@ -38,12 +38,12 @@ The same seams cover smaller changes:
 
 ```python
 class ProductModule(Protocol):
-    name: str                 # "transactions", "liabilities", ...
-    phase: Phase              # FRESH (commits first) or DETAIL
-    status_label: str         # glossary key, e.g. "product.liabilities"
-    default_weight_ms: int    # progress estimate before any history exists
-    tables: Sequence[TableMap]               # the tables it fills, as field maps
-    errors: Mapping[str, ErrorAction]        # additions to the shared ERROR_TABLE
+    name: str  # "transactions", "liabilities", ...
+    phase: Phase  # FRESH (commits first) or DETAIL
+    status_label: str  # glossary key, e.g. "product.liabilities"
+    default_weight_ms: int  # progress estimate before any history exists
+    tables: Sequence[TableMap]  # the tables it fills, as field maps
+    errors: Mapping[str, ErrorAction]  # additions to the shared ERROR_TABLE
 
     def due(self, item: ItemContext, ctx: DueContext) -> bool: ...
     def fetch(self, provider, item, should_cancel, on_page) -> list[RawResponse]: ...
