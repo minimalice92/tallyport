@@ -395,15 +395,28 @@ class Worker:
             return self._status(
                 command, ExitCode.BUDGET_EXHAUSTED, message_key=MessageKey.BUDGET_EXHAUSTED
             )
+        # The worker owns the run (R3): begun here, finished with the outcome below,
+        # so the session's Plaid calls are recorded under it.
+        run_id = self.s.begin_run(Trigger.LINK.value, refresh=False)
         try:
-            out: LinkOutcome = self.s.link_session().run(mode, item_id, self.env.open_browser)
+            out: LinkOutcome = self.s.link_session(run_id).run(mode, item_id, self.env.open_browser)
         except ProviderError as ex:
             if classify(ex.error_code) is not ErrorAction.LINK_ABANDONED:
+                self.s.finish_run(run_id, RunResult.FAILED.value, ex.error_code)
                 raise
             out = LinkOutcome(mode, None, error_code=ex.error_code, request_id=ex.request_id)
+        except BaseException:
+            self.s.finish_run(run_id, RunResult.FAILED.value, "internal error")
+            raise
         if out.item_id is None:
             failed = out.error_code is not None and classify(out.error_code) is not (
                 ErrorAction.LINK_ABANDONED
+            )
+            # Abandoned is the user's choice, not an error: recorded as cancelled.
+            self.s.finish_run(
+                run_id,
+                (RunResult.FAILED if failed else RunResult.CANCELLED).value,
+                out.error_code or out.exit_status,
             )
             banks = (
                 [BankStatus(item_id or "", "", "error", out.error_code, out.request_id)]
@@ -414,12 +427,14 @@ class Worker:
             return self._status(
                 command,
                 ExitCode.LINK_ABANDONED,
+                run_id=run_id,
                 item_id=item_id,
                 banks=banks,
                 message_key=MessageKey.LINK_FAILED if failed else MessageKey.LINK_ABANDONED,
             )
-        log.info("link (%s) finished", mode.value)
-        return self._status(command, ExitCode.OK, item_id=out.item_id)
+        self.s.finish_run(run_id, RunResult.OK.value, None)
+        log.info("link (%s) finished in run %s", mode.value, run_id)
+        return self._status(command, ExitCode.OK, run_id=run_id, item_id=out.item_id)
 
     def link(self, args: argparse.Namespace) -> Outcome:
         return self._with_locks(Command.LINK, lambda: self._link(Command.LINK, LinkMode.NEW, None))
