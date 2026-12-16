@@ -1,4 +1,6 @@
-# <img src="../../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> D3: Installer
+<p align="center"><img src="../../assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">D3: Installer</h1>
 
 Status: settled, 2026-12-14
 

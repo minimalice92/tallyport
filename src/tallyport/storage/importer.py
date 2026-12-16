@@ -257,6 +257,7 @@ def run_import_command(
     app_version: str,
     upstream_db: Path | None = None,
     delete_leftovers: bool = False,
+    ident: Identity | None = None,
 ) -> ImportResult:
     """Entry point for the worker's `import-upstream` command (contract v3).
 
@@ -273,6 +274,7 @@ def run_import_command(
         table_maps,
         app_version=app_version,
         upstream_db=upstream_db,
+        ident=ident,
     )
     if delete_leftovers:
         kept = []

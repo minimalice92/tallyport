@@ -97,13 +97,15 @@ class Text:
         rows: Sequence[Sequence[Any]],
         *,
         total: int | None = None,
+        at_least: bool = False,
         offset: int = 0,
         more: bool = False,
         cursor_args: Mapping[str, Any] | None = None,
         hint: str = "",
     ) -> int:
         """Add a table; returns how many rows fit. `total` is the full match count
-        (None when unknown, then `more` says whether rows follow)."""
+        (None when unknown, then `more` says whether rows follow); `at_least` marks a
+        count that stopped early: more than `total` rows match."""
         if not rows:
             self.line("(no rows)" if offset == 0 else "(no more rows)")
             return 0
@@ -120,7 +122,7 @@ class Text:
         end = offset + shown
         remaining = (total - end) if total is not None else (1 if more or shown < len(rows) else 0)
         if remaining > 0:
-            of = f" of {total}" if total is not None else ""
+            of = f" of {total}{'+' if at_least else ''}" if total is not None else ""
             footer = f"showing {offset + 1}-{end}{of}"
             if cursor_args is not None:
                 footer += f" · cursor: {encode_cursor(end, cursor_args)}"

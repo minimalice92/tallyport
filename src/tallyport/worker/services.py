@@ -4,9 +4,8 @@
 The worker's commands (lane D) drive pieces that lanes A, B and C build: the
 database and its single writer, the sync engine, the Link session, the reader of
 v_status, the settings store. `WorkerServices` names exactly those needs; the
-coordinator wires the real ones at the integration gate (`tallyport.worker.wiring`),
-and tests use simple fakes. Nothing here is a frozen contract: it is the worker's own
-view of the frozen ones.
+real ones are wired in `tallyport.worker.wiring`, and tests use simple fakes.
+Nothing here is a frozen contract: it is the worker's own view of the frozen ones.
 
 Run ownership: the worker begins and finishes every sync and Link run itself (so skipped and
 paused runs are logged, and progress.json and cancel.request carry the run id from
@@ -147,11 +146,6 @@ class WorkerServices(Protocol):
         item_ids with their health). Raises ImportFailedError for an unusable INI or
         database."""
         ...
-
-
-class ServicesNotWired(RuntimeError):
-    """The real services are wired at the integration gate; until then the packed
-    worker has nothing to run against. Exits INTERNAL with this logged."""
 
 
 @dataclass
