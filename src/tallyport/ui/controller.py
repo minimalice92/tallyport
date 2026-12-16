@@ -14,7 +14,7 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 
 from tallyport.contracts.services import ReleaseInfo
 from tallyport.contracts.worker import Command, ExitCode, Trigger
@@ -73,6 +73,7 @@ class TrayController:
         self.on_restore: Callable[[], None] | None = None  # restore with the data closed
         self.holding = False  # syncs held while the assign-accounts dialog is open
         self.release: ReleaseInfo | None = None  # a newer release, from the update check
+        self.ai: Any = None  # the AI access host (aiaccess.AiHost), set once the tray is up
         self.on_job_done: list[Callable[[JobResult], None]] = []
         self._last_status = float("-inf")
         self._last_tooltip = float("-inf")
