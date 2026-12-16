@@ -49,6 +49,11 @@ from tallyport.storage.fieldmaps import shape
 TRACKING: Final = frozenset({"added_run_id", "changed_run_id"})
 # Columns the writer keeps itself; a change to them alone is not a change of the row.
 BOOKKEEPING: Final = frozenset({"last_synced_at"})
+# The product whose batch makes a commit a sync of data (stamps items.last_synced_at).
+SYNCED_PRODUCT: Final = "transactions"
+# Placeholders for the NOT NULL columns of a minimal items row (written right after a
+# token exchange, rule 17); the details commit that follows fills them in.
+ITEM_PLACEHOLDERS: Final = {"institution_name": "", "status": "active", "plaid_json": "{}"}
 # Parents first, so foreign keys hold inside one update.
 TABLE_ORDER: Final = (
     "items",
@@ -312,7 +317,12 @@ class DbSyncWriter:
                 (now, reason, key, u.run_id),
             )
 
-        self.conn.execute("UPDATE items SET last_synced_at = ? WHERE item_id = ?", (now, u.item_id))
+        if any(b.product == SYNCED_PRODUCT for b in u.batches):
+            # Only a sync of data moves data_as_of (v_status); recording a link, a
+            # minimal row after the token exchange or item details alone does not.
+            self.conn.execute(
+                "UPDATE items SET last_synced_at = ? WHERE item_id = ?", (now, u.item_id)
+            )
         self._run_item(u.run_id, u.item_id, now, phase=u.phase, result=RunResult.OK.value)
         self.conn.execute(
             "UPDATE sync_run_items SET added = added + ?, modified = modified + ?,"
@@ -655,7 +665,12 @@ class DbSyncWriter:
         if self._exists("items", ("item_id",), (item_id,)):
             self._update_item(item_id, fields, run_id)
             return
-        row = {"item_id": item_id, "linked_at": now, "plaid_api_version": PLAID_API_VERSION}
+        row = {
+            "item_id": item_id,
+            **ITEM_PLACEHOLDERS,
+            "linked_at": now,
+            "plaid_api_version": PLAID_API_VERSION,
+        }
         row.update(fields)
         self._insert("items", row, run_id)
 
