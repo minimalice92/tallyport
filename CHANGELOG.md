@@ -16,6 +16,39 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 - **Tests:** an in-process end-to-end test of the real worker wiring (link, sync, remove, Replace, maintenance, uninstall). A live Sandbox test of the same wiring (`-m sandbox`).
 - **Review R5:** the tray and a worker opening an old database together no longer both migrate (migration lock plus a re-check under the write lock; the tray retries instead of crashing); Change database key works while the tray runs (it closes its connection and AI access for the job); a skipped sync never fails on a locked database; a failed Plaid call is recorded once, with its error code; a failure to exclude deselected accounts no longer fails an update-mode link; a line of credit is stored as loan type `other`, not `home_equity`.
 
+### M11 AI access (merged; owner acceptance at the integration gate)
+
+- **MCP server** on the standard library only: version negotiation, ten read-only tools, resources, ping and JSON-RPC errors. Results are compact text capped at 8,000 characters, with paging and a 2 s query limit. Hidden groups are filtered inside the server.
+- **Transports:** stdio in `tallyport-cli mcp`, and Streamable HTTP in `tallyport-cli mcp-http`, a child process the tray starts and supervises (loopback by default, bearer token).
+- **Options → AI access:** turn it on, hide groups, show or rotate the token, and copy the set-up text for Claude Desktop, Claude Code, LM Studio and Open WebUI.
+- **Tests:** conformance with the official MCP SDK (test-only, owner-approved), a token budget, and the 50,000-transaction speed and size test.
+- **Review R8:** one critical finding (hidden-group rows could be inferred through SQL error messages) and three important ones (malformed input ending the session, oversized results, unlimited connections and memory), all fixed. Its re-check moved HTTP out of the tray, because the SQLite memory cap applies to the whole process.
+
+### M8 Documentation (merged; owner acceptance at the integration gate)
+
+- README, Plaid setup, user guide, integration guide, schema reference, security notes, troubleshooting, "Adding a product", development, releasing and the decision records.
+- Every document opens with the centred Tallyport logo.
+
+### M7 Packaging (builds and installer merged; release workflow pending)
+
+- PyInstaller one-file builds for the tray, worker and CLI, with the icon and version info embedded.
+- Per-user Inno Setup installer, with the Plaid API keys page writing straight to Credential Manager through `credhelper.dll`, and an uninstaller with keep-or-delete choices.
+- Still to do: the release workflow (pinned actions, pinned Inno Setup, checksums, SBOM, provenance).
+
+### M5 Tray app (merged; owner acceptance at the integration gate)
+
+- Tray icon states with sync percent and Cancel; General, Connections, Activity, Options and Help tabs.
+- Link, re-login, assign accounts before the first sync, Replace, and add or remove accounts.
+- First-run wizard, recovery screen, notifications, diagnostics export, update notice, CSV export, and deleting an excluded account's history.
+- Every user-visible string lives in the glossary.
+
+### M3 Sync (merged; owner acceptance at the integration gate)
+
+- Parallel two-phase sync with a single writer thread, per-bank isolation, retries with backoff, and the error table handled by error code.
+- Transactions, balances, liabilities, investments (with a rolling 30-day re-fetch) and recurring streams with history.
+- Direct provider on plaid-python 48 with an explicit environment and its own HTTP client; Replace keeps account history continuous.
+- **Review R3:** five important findings, all fixed.
+
 ### M6 Backup and export (merged; owner acceptance at the integration gate)
 
 - **Backup:**
