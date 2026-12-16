@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final, Protocol
 
+from tallyport.contracts.services import ReleaseInfo
 from tallyport.contracts.worker import Command, ExitCode, Trigger
 from tallyport.ui import pause as pause_mod
 from tallyport.ui.data import RunRow, StatusSnapshot
@@ -71,6 +72,7 @@ class TrayController:
         self.on_recovery: Callable[[], None] | None = None
         self.on_restore: Callable[[], None] | None = None  # restore with the data closed
         self.holding = False  # syncs held while the assign-accounts dialog is open
+        self.release: ReleaseInfo | None = None  # a newer release, from the update check
         self.on_job_done: list[Callable[[JobResult], None]] = []
         self._last_status = float("-inf")
         self._last_tooltip = float("-inf")
@@ -153,6 +155,9 @@ class TrayController:
                 getattr(listener, name)(*args)
             except Exception:
                 log.exception("window update %s failed", name)
+
+    def emit_status(self) -> None:
+        self._emit("status_changed")
 
     def tell(self, msg: UserMessage) -> None:
         self._emit("message", msg)
