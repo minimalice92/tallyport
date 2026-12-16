@@ -1,7 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# Backlog
+# <img src="../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> Backlog
 
 Minor findings from scheduled reviews and other deferred items. Each names its source.
 

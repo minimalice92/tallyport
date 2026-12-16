@@ -1,7 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# Security notes
+# <img src="../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> Security notes
 
 What Tallyport protects, how, and what it cannot protect against. The goal: a stolen drive, a copied folder or a leaked log reveals nothing. To report a vulnerability, follow [SECURITY.md](../SECURITY.md); please don't open a public issue.
 

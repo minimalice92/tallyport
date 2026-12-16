@@ -1,6 +1,4 @@
-<img src="../../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# D2: GUI toolkit
+# <img src="../../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> D2: GUI toolkit
 
 Status: settled, 2026-12-14
 

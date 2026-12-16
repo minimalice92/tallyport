@@ -1,6 +1,4 @@
-<img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# Contributing to Tallyport
+# <img src="assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> Contributing to Tallyport
 
 Thanks for helping. Please read this first. Everything in this repository is public.
 

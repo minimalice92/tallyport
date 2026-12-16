@@ -1,7 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# Set up Plaid
+# <img src="../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> Set up Plaid
 
 Tallyport reaches your bank through Plaid, using your own free Plaid account. You do this once. Tallyport is not affiliated with or endorsed by Plaid Inc.
 
