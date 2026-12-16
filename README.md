@@ -5,6 +5,9 @@
   <p><strong>An encrypted copy of your bank data, kept current on your own Windows PC.</strong></p>
 </div>
 
+> [!NOTE]
+> **Status: in testing.** Tallyport is feature-complete and going through final testing. The **0.9 beta launches very soon**; until then there is no installer to download.
+
 Tallyport is a small Windows tray app that keeps an encrypted copy of your bank data on your own PC, kept current through [Plaid](https://plaid.com) with your own free Plaid account. It syncs transactions, balances, credit card and loan details, investments and recurring charges on a schedule, and lets a spreadsheet, a script or an AI app read them without ever touching your bank or Plaid.
 
 **Tallyport is not affiliated with or endorsed by Plaid Inc.** Plaid's name is used only to say what the app connects to.
