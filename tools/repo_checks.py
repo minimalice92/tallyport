@@ -28,6 +28,11 @@ ROOT = Path(__file__).resolve().parent.parent
 # Never tracked: owner notes, databases, backups, diagnostics, env files, upstream INI.
 PRIVATE_PATTERNS = [
     "docs/private/*",
+    # editor lock files hold the editing user's name (Word/Excel ~$*, LibreOffice .~lock.*)
+    "~$*",
+    "*/~$*",
+    ".~lock.*",
+    "*/.~lock.*",
     "*.sqlite",
     "*.sqlcipher",
     "*.db",
