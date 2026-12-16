@@ -12,8 +12,9 @@
   formulas in; numbers such as -12.34 are left alone.
 - The date range applies to the view's date column (date, as_of_date, month,
   seen_at or created_at, first found); a view without one exports whole.
-- The file is written under a temporary name and renamed, so a half-written CSV
-  never sits at `dest`.
+- The file is written to a fresh temporary file (mkstemp) in the destination
+  folder and renamed, so a half-written CSV never sits at `dest` and an existing
+  file of any other name is never overwritten.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import csv
 import datetime as dt
 import os
 import re
+import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -123,9 +125,10 @@ class CsvExporter:
     @staticmethod
     def _write(dest: Path, header: Sequence[str], rows: Iterable[dict[str, Any]]) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(dest.name + ".part")
+        fd, name = tempfile.mkstemp(prefix=".export-", suffix=".tmp", dir=dest.parent)
+        tmp = Path(name)
         try:
-            with tmp.open("w", encoding=ENCODING, newline="") as f:
+            with os.fdopen(fd, "w", encoding=ENCODING, newline="") as f:
                 writer = csv.writer(f, lineterminator="\r\n")
                 writer.writerow(header)
                 for row in rows:
