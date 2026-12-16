@@ -116,7 +116,10 @@ CLI = os.path.expandvars(r"%LOCALAPPDATA%\Programs\tallyport\tallyport-cli.exe")
 def query(sql: str) -> list[dict]:
     out = subprocess.run(
         [CLI, "query", sql, "--format", "json"],
-        capture_output=True, text=True, encoding="utf-8", check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     )
     return json.loads(out.stdout)
 
