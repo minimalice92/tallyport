@@ -29,6 +29,7 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 - **Read access:** a read-only reader limited to the views, with the `query`, `describe` and `views` commands.
 - **Rebuild:** `rebuild` re-derives tables from stored Plaid JSON.
 - **Import:** an upstream plaid-sync importer.
+- **Contracts v4:** the installer's worker commands `register-task`, `unregister-task` and `uninstall-cleanup`.
 - **Contracts v2 and v3:** new worker commands, a retry countdown in progress, and a lock now reported as busy rather than as a wrong key.
 
 ### Contracts (frozen, contract version 1)
