@@ -12,6 +12,7 @@ import pytest
 from tallyport.branding import Identity, identity
 from tallyport.contracts.platform import SecretUnavailable
 from tallyport.contracts.storage import Migrator
+from tallyport.secrets.dbkey import DatabaseKeyMissing
 from tallyport.storage import migrations
 from tallyport.storage.cipher import WrongKeyError, open_encrypted, open_plain_for_tests
 from tallyport.storage.db import open_database, snapshot, transaction
@@ -78,15 +79,18 @@ def test_missing_key_with_existing_database_never_makes_a_new_key(tmp_path: Path
     path = tmp_path / "db.sqlcipher"
     open_encrypted(path, new_key()).close()
     store = MemorySecretStore()
-    with pytest.raises(KeyMissing):
+    with pytest.raises(DatabaseKeyMissing):
         open_database(store, path=path, create=True)
     assert store.values == {}
 
 
 def test_missing_database_without_create(tmp_path: Path) -> None:
     store = MemorySecretStore()
-    with pytest.raises(KeyMissing):
+    with pytest.raises(DatabaseKeyMissing):
         open_database(store, path=tmp_path / "x.db")
+    with pytest.raises(DatabaseKeyMissing):  # read-only never creates
+        open_database(store, path=tmp_path / "x.db", read_only=True, create=True)
+    assert store.values == {}
     create_key(store)
     with pytest.raises(FileNotFoundError):
         open_database(store, path=tmp_path / "x.db")
@@ -110,7 +114,7 @@ def test_default_path_comes_from_identity(tmp_path: Path, monkeypatch: Any) -> N
     open_database(store, create=True).close()
     assert IDENT.database_path().exists()
     other = Identity(app_id="other-app", display_name="Other")
-    with pytest.raises(KeyMissing):
+    with pytest.raises(DatabaseKeyMissing):
         open_database(store, ident=other)
 
 
@@ -239,6 +243,10 @@ def test_rotation_in_progress_is_not_a_wrong_key(tmp_path: Path) -> None:
         load_key(store)
     assert isinstance(ex.value, KeyMissing)
     assert new not in str(ex.value) and old not in str(ex.value)
-    open_encrypted(tmp_path / "db", new_key()).close()
-    with pytest.raises(KeyMissing):
-        open_database(store, path=tmp_path / "db")
+    # open_database delegates to secrets.dbkey, which opens with either key.
+    for key in (old, new):
+        path = tmp_path / f"db-{key[:4]}"
+        open_encrypted(path, bytes.fromhex(key)).close()
+        conn = open_database(store, path=path, read_only=True)
+        assert conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone() == (0,)
+        conn.close()
