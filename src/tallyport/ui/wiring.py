@@ -24,10 +24,11 @@ import tallyport
 from tallyport.branding import Identity
 from tallyport.contracts.provider import PLAID_API_VERSION, Limits
 from tallyport.platform.windows import TaskScheduler, WindowsMutex
+from tallyport.ui.csvexport import Exporter
 from tallyport.ui.data import TrayData
 from tallyport.ui.options import sync_startup_setting
 from tallyport.ui.platform import RunKeyStartup
-from tallyport.ui.services import TRIAL_LIMITS, RecoveryKit, Services
+from tallyport.ui.services import TRIAL_LIMITS, CsvExport, RecoveryKit, Services
 from tallyport.ui.workerclient import WorkerClient
 
 log = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ MODULES: Final = {
     "userdata": f"{PKG}.storage.userdata",
     "direct": f"{PKG}.providers.direct",
     "backup": f"{PKG}.backup",
+    "export": f"{PKG}.export",
+    "reader": f"{PKG}.reader",
 }
 PROCESS_NAME: Final = "tray"
 
@@ -181,6 +184,7 @@ def build_services(
         backup=backup,
         scrubber=scrub.default_scrubber() if scrub else None,
         startup=startup,
+        csv=csv_export(store, identity, local_appdata),
         worker_path=worker.command[0] if len(worker.command) == 1 else "",
         versions=versions(),
         close=conn.close,
@@ -216,3 +220,18 @@ def backup_service(
     return backup_mod.SqlBackupService(
         store, ident=identity, db_path=identity.database_path(local_appdata)
     )
+
+
+def csv_export(
+    store: Any, identity: Identity, local_appdata: str | None = None
+) -> CsvExport | None:  # pragma: no cover (real database and Credential Manager)
+    """Lane F's CsvExporter over a read-only reader opened for each export."""
+    export_mod, reader_mod = optional("export"), optional("reader")
+    if export_mod is None or reader_mod is None:
+        return None
+    path = identity.database_path(local_appdata)
+
+    def open_reader() -> Any:
+        return reader_mod.open_reader(store, path=path, ident=identity)
+
+    return Exporter(open_reader, export_mod.CsvExporter)
