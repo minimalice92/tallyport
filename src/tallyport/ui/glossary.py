@@ -448,6 +448,39 @@ TEXT: Final[Mapping[str, str]] = {
     "update.no_notes": "The release has no notes.",
     "update.notify.title": "{app} {version} is available",
     "update.notify.body": "Open {app} to see what's new and download it.",
+    # --- AI access (F35) ----------------------------------------------------------------
+    "ai.details": "Connection &details…",
+    "ai.setup": "Set &up an AI app…",
+    "ai.details_title": "AI access: connection details",
+    "ai.url": "&Address:",
+    "ai.token": "&Token:",
+    "ai.not_running": "The web connection is off.",
+    "ai.reveal": "&Show or hide token",
+    "ai.copy": "&Copy address and token",
+    "ai.rotate": "&Regenerate token…",
+    "ai.rotate_confirm": "Make a new token? AI apps using the old one stop working until "
+    "you give them the new one.",
+    "ai.http_off": "Turn on AI access and the local web connection first, then apply.",
+    "ai.other_devices_warning": "Let other computers on your network connect? They still "
+    "need the token, but anyone on the network who gets it can read your financial data. "
+    "Windows may ask about the firewall: allow private networks only.",
+    "ai.setup_title": "Set up an AI app",
+    "ai.copy_setup": "&Copy",
+    "ai.copied": "Copied. Paste it where the steps say.",
+    "ai.client.claude_desktop": "Claude Desktop",
+    "ai.client.claude_desktop.steps": "In Claude Desktop open Settings, Developer, Edit "
+    "Config, and add the copied entry under mcpServers. Then quit Claude Desktop from its "
+    "tray icon and start it again.",
+    "ai.client.claude_code": "Claude Code",
+    "ai.client.claude_code.steps": "Paste the copied command into a terminal and run it "
+    "once. Then /mcp in Claude Code shows the connection.",
+    "ai.client.lm_studio": "LM Studio",
+    "ai.client.lm_studio.steps": "In LM Studio open Program, Install, Edit mcp.json, and "
+    "add the copied entry. Pick a model that supports tool use.",
+    "ai.client.open_webui": "Open WebUI",
+    "ai.client.open_webui.steps": "In Open WebUI open Admin Settings, External Tools, add "
+    "an MCP (Streamable HTTP) server, and paste the copied address and Bearer token. "
+    "Keep {app} running while you use it.",
     # --- Recovery screen (F31) ------------------------------------------------------------
     "recovery.title": "{app} can't open your data",
     "recovery.body": "The keys {app} keeps in Windows Credential Manager are missing or "

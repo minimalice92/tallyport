@@ -152,3 +152,26 @@ def test_update_line(wx_app: Any, services: Services) -> None:
     pump(wx_app, 100)
     assert "9.9.9" in page.update_text.GetLabel()
     frame.Destroy()
+
+
+def test_ai_dialogs(wx_app: Any) -> None:
+    from tallyport.branding import Identity
+    from tallyport.ui.aiaccess import AiHost
+    from tallyport.ui.wxui.ai import ConnectionDialog, SetupDialog
+
+    from .conftest import MemorySettings
+    from .test_aiaccess import FakeHost, FakeSupervisor
+
+    h = AiHost(MemorySettings(), lambda cfg, cb: (FakeHost(cfg), FakeSupervisor(cb, cfg.port)))
+    h.apply()
+    d = ConnectionDialog(None, h)
+    d.Show()
+    pump(wx_app, 100)
+    assert d.token.GetValue() != "t1"  # masked until revealed
+    d._reveal(None)
+    assert d.token.GetValue() == "t1"
+    d.Destroy()
+    setup = SetupDialog(None, h, Identity("uitest", "Test App"))
+    setup.Show()
+    pump(wx_app, 100)
+    setup.Destroy()
