@@ -1,248 +1,96 @@
-# Overview
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Tallyport
 
-`plaid-sync` is a Python based command-line interface to the [Plaid API](https://plaid.com/docs/api/) that synchronizes your bank/credit card transactions to a local SQLite database.
+Tallyport is a small Windows tray app that keeps an encrypted copy of your bank data on your own PC, kept current through [Plaid](https://plaid.com) with your own free Plaid account. It syncs transactions, balances, credit card and loan details, investments and recurring charges on a schedule, and lets a spreadsheet, a script or an AI app read them without ever touching your bank or Plaid.
 
-## Use-Cases
+**Tallyport is not affiliated with or endorsed by Plaid Inc.** Plaid's name is used only to say what the app connects to.
 
-The data can be easily queried using SQLite JSON query syntax, so this could be used as part of a standard personal finance workflow. Determine how often you eat out, how
-much you spend on groceries, when was the last time you shopped at a particular store.
+- **Read-only.** It asks Plaid only for read access. It can never move money.
+- **Private.** Everything stays on your PC in an encrypted database. Keys and bank connection tokens live in Windows Credential Manager, never in a file. No telemetry, ever.
+- **Quiet.** It sits in the tray, syncs at 00:00, 06:00, 12:00 and 18:00 and catches up after sleep, and speaks up only when you have something to do.
+- **Open.** Your data is in documented views you can query with SQL, export to CSV, or share with an AI app. Works with MCP.
 
-My particular use-case is to process the resulting trasansactions into a 
-[beancount](http://furius.ca/beancount/) journal file for use with [Fava](https://beancount.github.io/fava/) as well as the beancount Python API for custom reporting/charting.
+Tallyport is a fork of [mbafford/plaid-sync](https://github.com/mbafford/plaid-sync) by Matthew Bafford, whose cursor-based sync engine it keeps. Thank you.
 
-## Plaid
+## What you need
 
-Plaid's API provides a way to connect to your bank accounts to obtain transactions
-and balance data from a large variety of banks in a standardized way. Plaid offers a "free forever" developer program with 100 accounts supported, and a pay as you go "Launch" program with no publicly stated pricing, but once you're signed up you have access to the pricing details. API keys (beyond the fake data sandbox mode) are gated behind a customer service agent approving your use-case.
+- Windows 10 22H2 or Windows 11, Home or Pro, 64-bit. No administrator rights are needed.
+- A free Plaid account with the Trial plan. Setting it up takes about ten minutes plus Plaid's approval, which is usually automatic. See [Set up Plaid](docs/plaid-setup.md).
+- Banks in the United States or Canada (Plaid's Trial supports only those).
 
-For more details, see [Plaid's website](https://dashboard.plaid.com/signup).
+## The 10-connection limit: read this first
 
-## Plaid Link
+Plaid's free Trial allows **10 bank connections, for good**. Each bank login you connect uses one. **Removing a bank connection does not give the slot back**, and connecting the same bank login twice uses two.
 
-Plaid no longer supports an API-based method for establishing new accounts or updating
-existing accounts with credentials (username, password). This helps prevent third party
-programs from getting access to user's credentials, but also makes programs like this
-have to go through some more hoops to set up. 
+- Connect each bank once. To track a new account at a bank you already connected, use **Add or remove accounts** in the Connections tab; that never uses a new connection.
+- Keep a few connections in reserve for a bank that later forces a fresh link.
+- Never click **Get production access** in the Plaid Dashboard. It permanently ends the free Trial.
 
-Specifically, you have to use the [Plaid Link API](https://plaid.com/docs/link/), and run that in a web browser. That the uses iframes to isolate the credentials updates to
-just Plaid's servers/code. 
+Tallyport shows "Bank connections used: n of 10" and asks you to confirm before every new connection.
 
-This program incorporates a very simple webserver to handle the Plaid Link portion. This is only needed when setting up a new account, or when an existing account needs a credentials refresh. In my experience, the credentials refresh is going to happen periodically - one bank has a 90 day policy, another needed it after I was locked out of my account due to invalid login attempts. 
+## Install
 
-## Limitations
+1. Download `tallyport-<version>-setup.exe` from the [Releases page](https://github.com/minimalice92/tallyport/releases). Each release also lists the file's SHA-256 checksum.
+2. Run it. Tallyport 1.0 is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC". Choose **More info**, check that the file name matches, then **Run anyway**. Some antivirus programs also flag new unsigned programs; see [Troubleshooting](docs/troubleshooting.md#antivirus-or-smartscreen-blocks-the-app).
+3. Follow the installer:
+   - **License:** the project license and third-party notices.
+   - **Plaid API keys:** paste the client ID and secret from your Plaid Dashboard and say whether they are Sandbox (test data) or for your real banks. They go straight into Windows Credential Manager. You can choose **Skip** and enter them later in the app.
+   - **Options:** desktop shortcut (off), Start menu entry (on; notifications need it), start with Windows (on).
+4. Finish with **Launch Tallyport** ticked.
 
-Plaid's lower tiers do not provide investment or libabilities details, so this cannot
-sync mortgage or brokerage transactions. It does work fine with all of the credit card and bank accounts I need it to.
+Tallyport installs for your Windows user only, into `%LOCALAPPDATA%\Programs\tallyport`, and keeps its data in `%LOCALAPPDATA%\tallyport`. Each Windows user on the PC has their own copy and data.
 
-# Usage
+## First run and your first bank
 
-## Installation
+The first-run wizard asks for four things:
 
-Developed for Python 3.7.4.
+1. **Plaid keys**, unless the installer already stored them.
+2. **A backup passphrase and folder.** Backups hold your data and your bank connections, encrypted with this passphrase. You need it to restore on a new PC. If you lose every key and the passphrase, the data is gone.
+3. **When to sync.** The defaults are fine: press Next.
+4. **Add your first bank.**
 
-The main dependency is the Plaid API (`plaid-python>=30.0.0`). This version is required for personal finance categories and other modern Plaid features.
+Adding a bank opens Plaid's page in your browser. Plaid may first ask for your phone number and a one-time code; that is Plaid's own step. Then search for your bank, sign in, and **select every account you want to track** on the bank's sharing screen. Back in Tallyport, give each account a name and a group (for example Personal or Family), and untick any account you don't want stored.
 
-There is one optional dependency, [`tqdm`](https://github.com/tqdm/tqdm), if you want fancy progress bars during syncing. If you don't install it, you just get unfancy print
-messages. My current account load takes about 4 seconds to sync.
+Nothing is synced until you confirm this window; then the first sync starts. The tray icon turns green when it is done. Some banks take a few hours to deliver the full two years of history; the General tab says "History still loading" until then.
 
-This is not set up to be run/installed as a command line program, but could be easily done so.
+To try Tallyport without spending a real connection, enter your **Sandbox** keys and connect a test bank with the username `user_good` and password `pass_good`.
 
-My standard approach is to clone the repository, set up a virtual environment, and install the necessary dependencies in that environment.
+## Using it
 
-## Configuration
+Double-click the tray icon to open the window, right-click it for the menu. The [user guide](docs/user-guide.md) explains what each tray colour means and what to do, and the same text is in the app under **Help**.
 
-Establish a configuration file with your Plaid credentials. This is in standard INI format. There is an example file `config/sandbox`;
+To use your data elsewhere, see the [integration guide](docs/integration.md) (SQL, Python, CSV for Excel or Google Sheets) and [AI access](docs/ai-access.md) (Claude Desktop, Claude Code, LM Studio, Open WebUI and other apps that work with MCP).
 
-```
-[PLAID]
-client_id = XXXXXXXXXXXXX
-secret = XXXXXXXXXXXXXX
-public_key = xXXXXXXXXXXXXXXX
-environment = sandbox
+## Network connections
 
-[plaid-sync]
-dbfile = /tmp/sandbox.db
+Tallyport talks only to:
 
-; account definitions will be added by plaid-sync
-; when --link-account step is run
-;
-; but if you already have Plaid access tokens, you
-; can add them as such:
-;
-; [Friendly Account Name]
-; access_token = XXXXXXXXXXXX
-; disabled=false/true
-;
-; and limit an account to specific sub-accounts by
-; four-digit mask or Plaid account_id -- see
-; "Limiting Which Accounts Are Stored" below:
-;
-; accounts = 8695, 6200
-```
+| Host | Why |
+| --- | --- |
+| Plaid's API (`sandbox.plaid.com` or `production.plaid.com`) and Plaid Link (`cdn.plaid.com`, loaded by your browser) | Syncing and connecting banks |
+| `api.github.com` | Once a day, to check for a new release. Nothing about you or your data is sent. |
 
-Once you've set up the basic credentials, run through linking a new account:
+The optional AI connection listens only on `127.0.0.1` unless you allow other devices. There is no telemetry or analytics. See [PRIVACY.md](PRIVACY.md).
 
-```
-$ ./plaid-sync.py -c config/sandbox --link-account 'Test Chase'
+## Uninstall
 
-Open the following page in your browser to continue:
-    http://127.0.0.1:4583/link.html
-```
+Use **Settings → Apps → Installed apps → Tallyport → Uninstall**. Tallyport and its sync schedule and startup entry are removed. One page asks what else to delete, with everything unticked by default so a reinstall picks up where you left off:
 
-Open the above link, follow the instructions (click the button, find your bank, enter credentials).
+- Delete my synced data
+- Delete my backups
+- Delete my Plaid keys and bank connection tokens
+- Disconnect every bank at Plaid first (this does not give back Trial connection slots)
 
-The console will then update with confirmation:
+You can also revoke Tallyport's access to any bank at [my.plaid.com](https://my.plaid.com).
 
-```
-Public token obtained [public-sandbox-XXXX]. Exchanging for access token.
-Access token received: access-sandbox-XXXX
+## More documentation
 
-Saving new link to configuration file
-Backing up existing configuration to: config/sandbox.1605537592.bkp
-Overwriting existing config file: config/sandbox
+- [Set up Plaid](docs/plaid-setup.md) · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md)
+- [Integration guide](docs/integration.md) · [Schema reference](docs/schema.md) · [AI access](docs/ai-access.md)
+- For contributors: [Development](docs/development.md) · [Architecture](docs/architecture.md) · [Adding a product](docs/adding-a-product.md) · [Connection providers](docs/providers.md) · [Releasing](docs/releasing.md) · [Decisions](docs/decisions/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
-Test Chase is linked and is ready to sync.
-```
+## License
 
-Your config file will have updated to have a line for this new account:
+Tallyport is licensed under the [Apache License 2.0](LICENSE). Files that came from plaid-sync keep their MIT notice; see [NOTICE](NOTICE). Bundled third-party software and its licenses are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The Tallyport name and icon are not licensed for other products; see [TRADEMARKS.md](TRADEMARKS.md). Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
-```
-[Test Chase]
-access_token = access-sandbox-XXXX
-```
-
-And you can now run the sync process:
-
-```
-$ ./plaid-sync.py -c config/sandbox
-                                                                                       
-Finished syncing 2 Plaid accounts using cursor-based sync
-
-Test Chase : 16 new transactions (0 pending),  0 archived transactions over 5 accounts
-```
-
-The sync process now uses Plaid's cursor-based `/sync` endpoint by default. If you want to use this project's original
-date-range based sync you can supply the argument `--date-range-sync`
-
-```
-$ ./plaid-sync.py -c config/sandbox --date-range-sync -s "2025-08-21" -e "2025-09-21"
-```
-
-Included is a script `./show_recent.sh` to quickly check the recent transactions saved in the database file.
-
-```
-$ ./show_recent.sh sandbox.db
-
-2025-09-21T14:34:26Z|Uber 063015 SF**POOL**|5.4
-2025-09-21T14:34:26Z|United Airlines|-500.0
-2025-09-21T14:34:26Z|McDonald's|12.0
-```
-
-## Limiting Which Accounts Are Stored
-
-One login often exposes accounts you have no interest in tracking. The sync above stored
-five accounts for `Test Chase`; a Vanguard login might carry a Cash Plus account, a
-brokerage, a joint account and a rolled-over IRA sitting at zero, where only two matter.
-Plaid offers no account filter on its side, so all of them land in the database and every
-query you write afterwards has to exclude them by hand.
-
-An `accounts` entry in the account's own section names the ones to keep:
-
-```
-[Vanguard]
-access_token = access-production-XXXX
-accounts = 8695, 6200
-```
-
-Entries are either the four-digit mask -- the last digits your statement shows -- or a
-full Plaid `account_id`. Run with `-v` to see the filter applied:
-
-```
-$ ./plaid-sync.py -c config/sandbox -v
-
-Account: Vanguard (using cursor-based sync)
-    Fetching item (bank login) info
-     Fetching current balances
-    Storing 2 of 5 accounts (filtered by config)
-```
-
-Masks reach plaid-sync only in the balances response, so balances are fetched whenever
-this option is set even without `-b`. They are still only *stored* if you passed `-b`.
-
-An entry that matches nothing warns rather than quietly storing everything, since a
-typo'd mask is easy to make and silently widening the filter would defeat the setting:
-
-```
-    WARNING: configured account [9999] matched nothing on Vanguard
-```
-
-Filtering applies to the fetched lists rather than to each save, so the counts printed at
-the end of a sync describe what was actually stored. Balances, transactions -- both the
-cursor and `--date-range-sync` paths -- and investments are all filtered alike. Omit
-`accounts` and every account is stored, as before.
-
-If you would rather name accounts exactly than trust a mask, the ids are in the database
-once you have synced once with `-b`:
-
-```
-$ sqlite3 sandbox.db "select distinct account_id, \
-    json_extract(plaid_json,'$.mask'), json_extract(plaid_json,'$.name') from balances"
-```
-
-## Updating an Expired Account
-
-Occasionally you'll get an error like this while syncing:
-
-```
-./plaid-sync.py -c config/sandbox                       
-
-Finished syncing 2 Plaid accounts
-
-Test Chase :  0 new transactions (0 pending),  0 archived transactions over 0 accounts
-           : *** Plaid Error ***
-           : ITEM_LOGIN_REQUIRED: the login details
-           : of this item have changed (credentials,
-           : MFA, or required user action) and a user
-           : login is required to update this
-           : information. use Link's update mode to
-           : restore the item to a good state
-           : *** re-run with: ***
-           : --update 'Test Chase'
-           : to fix
-```
-
-This just means your bank either isn't accepting the old credentials, or has a setup/arrangement where the login needs to be refreshed periodically. 
-
-This process requires the Plaid Link (web browser) process again, but it's fairly painless. 
-
-Just run the update process:
-
-```
-$ ./plaid-sync.py -c config/sandbox --update 'Test Chase'
-Starting account update process for [Test Chase]
-
-Open the following page in your browser to continue:
-    http://127.0.0.1:4583/link.html
-```
-
-Open the page in your browser, click the button, enter new credentials, return to the console, confirm the process completed:
-
-```
-Public token obtained [public-sandbox-be30eb9a-8bcb-4dd0-9cf5-048ca7dfa5a3].
-
-There is nothing else to do, the account should sync properly now with the existing credentials.
-```
-
-The sync process should run normally again.
-
-# WARNINGS
-
-When linking/setting up a new account, your public token (temporary) and access token (permanent) cannot be recovered if lost. I've taken care to show them to you during this process in both the browser and the command line so you can recover the flow if 
-something goes wrong. Once you've saved the access token, you don't need the public token anymore.
-
-This is important for accounts in the "test" level, as there is a 100 lifetime account limit.
-
-# TODO
-
-* Request and store balance amounts in a new table in the SQLite database.
-* Formalize setup process, add `setup.py`, ensure support for installation through [pipx](https://github.com/pipxproject/pipx).
+Plaid is a trademark of Plaid Inc. Tallyport is not affiliated with or endorsed by Plaid Inc.
