@@ -174,6 +174,9 @@ class DirectProvider:
             raise ProviderError(
                 endpoint, "INVALID_RESPONSE_BODY", http_status=status, duration_ms=self._ms(t0)
             ) from None
+        if (status is not None and status >= 400) or data.get("error_code"):
+            # An error the SDK didn't raise (its parsing failed first): same handling.
+            raise self._error(endpoint, data, status or 0, t0) from None
         request_id = data.get("request_id")
         return RawResponse(
             endpoint=endpoint,
@@ -204,6 +207,11 @@ class DirectProvider:
                 k: getattr(ex.body, k, None)
                 for k in ("error_code", "error_type", "request_id", "display_message")
             }
+        return self._error(endpoint, body, ex.status_code, t0)
+
+    def _error(
+        self, endpoint: str, body: Mapping[str, Any], status: int | None, t0: float
+    ) -> ProviderError:
         code = body.get("error_code")
         request_id = body.get("request_id")
         display = body.get("display_message")
@@ -214,7 +222,7 @@ class DirectProvider:
             error_code=str(code) if code else "TRANSPORT_ERROR",
             error_type=str(error_type) if error_type else None,
             request_id=str(request_id) if request_id else None,
-            http_status=ex.status_code,
+            http_status=status,
             display_message=str(display) if display else None,
             duration_ms=self._ms(t0),
         )
