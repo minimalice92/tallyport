@@ -12,6 +12,7 @@ import json
 import threading
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -177,11 +178,7 @@ def test_errors_carry_plaid_error_code_whatever_the_http_status(
         "display_message": "Please log in again.",
         "error_message": "the login details of this item have changed",
     }
-    if status == 200:
-        # Plaid never sends an error with 200; then it is simply a response.
-        plaid.json("/item/get", body, 200)
-        assert plaid.provider().get_item("t").data["error_code"] == "ITEM_LOGIN_REQUIRED"
-        return
+    # Plaid never sends an error with 200, but a body with error_code is an error.
     plaid.json("/item/get", body, status)
     with pytest.raises(ProviderError) as ex:
         plaid.provider().get_item("access-sandbox-secret-token")
@@ -229,6 +226,34 @@ def test_non_json_success_body_is_an_error(plaid: MockPlaid) -> None:
     with pytest.raises(ProviderError) as ex:
         plaid.provider().get_item("t")
     assert ex.value.error_code in ("INVALID_RESPONSE_BODY", "TRANSPORT_ERROR")
+
+
+def test_error_body_raises_even_when_the_sdk_does_not(plaid: MockPlaid) -> None:
+    # A 200 that carries an error_code is an error.
+    plaid.json("/item/get", {"error_code": "ITEM_LOGIN_REQUIRED", "request_id": "r2"})
+    with pytest.raises(ProviderError) as ex:
+        plaid.provider().get_item("t")
+    assert (ex.value.error_code, ex.value.request_id) == ("ITEM_LOGIN_REQUIRED", "r2")
+    # The SDK's own parsing fails before it raises ApiError: still by error_code.
+    plaid.json("/item/get", {"error_code": "RATE_LIMIT_EXCEEDED", "request_id": "r3"}, status=429)
+    p = plaid.provider()
+
+    def broken_sdk(request_options: Any) -> None:
+        p._http.post("https://sandbox.plaid.com/item/get", json={})
+        raise TypeError("model parsing failed")
+
+    with pytest.raises(ProviderError) as ex:
+        p._call("/item/get", broken_sdk)
+    assert (ex.value.error_code, ex.value.http_status) == ("RATE_LIMIT_EXCEEDED", 429)
+    plaid.reply("/item/get", (502, "<html>bad gateway</html>"))
+
+    def broken_sdk_html(request_options: Any) -> None:
+        p._http.post("https://sandbox.plaid.com/item/get", json={})
+        raise TypeError("model parsing failed")
+
+    with pytest.raises(ProviderError) as ex:
+        p._call("/item/get", broken_sdk_html)
+    assert ex.value.error_code == "INVALID_RESPONSE_BODY"
 
 
 def test_5xx_is_not_retried_by_the_sdk(plaid: MockPlaid) -> None:
