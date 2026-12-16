@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from typing import Final
 
-CONTRACT_VERSION: Final = 4
+CONTRACT_VERSION: Final = 5
 # v2: Command.ROTATE_KEY, cipher.DatabaseBusy.
 # v3: Commands REBUILD and IMPORT_UPSTREAM, BankProgress.retry_in_s, record_failure
 #     call details, SyncEngine run ownership.
 # v4: Commands REGISTER_TASK, UNREGISTER_TASK and UNINSTALL_CLEANUP (installer).
+# v5: Command PURGE_ACCOUNT; BackupService.restore(drop_newer_connections=).
 
 # Files under the freeze (paths relative to src/tallyport). tests/contracts checks them.
 FROZEN_FILES: Final = (
