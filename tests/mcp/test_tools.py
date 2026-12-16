@@ -597,7 +597,7 @@ def test_heap_cap_is_off_unless_enabled(make_toolbox: MakeToolbox, master_db: Pa
     text_of(box, "status")
     conn = open_encrypted(master_db, fixture_db.FIXTURE_KEY, read_only=True)
     try:
-        assert not data.heap_cap_enabled()
+        assert data._heap_cap_enabled is False
         assert conn.execute("PRAGMA hard_heap_limit").fetchone()[0] == 0
     finally:
         conn.close()
