@@ -28,8 +28,9 @@ def page_factories() -> list[Any]:  # pragma: no cover (needs a display)
     from tallyport.ui.wxui.activity import ActivityPage
     from tallyport.ui.wxui.connections import ConnectionsPage
     from tallyport.ui.wxui.general import GeneralPage
+    from tallyport.ui.wxui.options import OptionsPage
 
-    return [GeneralPage, ConnectionsPage, ActivityPage]
+    return [GeneralPage, ConnectionsPage, ActivityPage, OptionsPage]
 
 
 def attach(app: Any) -> None:  # pragma: no cover (needs a display)

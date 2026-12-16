@@ -9,6 +9,7 @@ for coverage and tested by hand (tests/ui, `gui` marker).
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 from collections.abc import Callable
@@ -144,3 +145,40 @@ class QuitSignal:  # pragma: no cover (real Win32)
         import win32event
 
         return bool(win32event.WaitForSingleObject(self._handle, 0) == win32event.WAIT_OBJECT_0)
+
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"  # glossary: ok (registry path)
+
+
+def tray_command() -> str:
+    """What the startup entry runs: the packed tray, quoted."""
+    return f'"{sys.executable}"'
+
+
+class RunKeyStartup:  # pragma: no cover (real registry; hands-on check)
+    """Start with Windows (F15) as a per-user Run value named after the app ID, the
+    same value the installer's "start automatically" option writes (lane H)."""
+
+    def __init__(self, identity: branding.Identity, command: str | None = None) -> None:
+        self.name = identity.app_id
+        self.command = command or tray_command()
+
+    def enabled(self) -> bool:
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+                winreg.QueryValueEx(key, self.name)
+                return True
+        except OSError:
+            return False
+
+    def set(self, enabled: bool) -> None:
+        import winreg
+
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            if enabled:
+                winreg.SetValueEx(key, self.name, 0, winreg.REG_SZ, self.command)
+            else:
+                with contextlib.suppress(FileNotFoundError):
+                    winreg.DeleteValue(key, self.name)
