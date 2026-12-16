@@ -17,6 +17,9 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 from tallyport.contracts.products import ProductState
+from tallyport.products.base import InvestmentHistory
+
+UNOFFICIAL_EXPONENT = 8
 
 # items.status values the engine does not sync: the user must act first (re-login,
 # fix at the bank, a new link) or the connection is gone.
@@ -40,6 +43,12 @@ class ItemState:
     excluded_account_ids: frozenset[str] = frozenset()
     open_account_ids: frozenset[str] = frozenset()  # known and not closed
     archived: bool = False
+    # Preloaded here so bank threads never touch the database connection:
+    currencies: Mapping[str, tuple[str, bool]] = field(default_factory=dict)
+    investment_history: InvestmentHistory | None = None
+    # An account was included again since the last transactions sync: its history
+    # was never written, so transactions sync from the start (cursor reset).
+    resync_transactions: bool = False
 
     @property
     def syncable(self) -> bool:
@@ -51,8 +60,9 @@ class ItemState:
 
 @runtime_checkable
 class StateSource(Protocol):
-    def items(self) -> list[ItemState]: ...
-    def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None: ...
+    def items(self) -> list[ItemState]:
+        """Everything the run needs, read once on the calling thread."""
+        ...
 
 
 def parse_utc(value: Any) -> dt.datetime | None:
@@ -96,6 +106,38 @@ class SqlStateSource:
                 excluded.setdefault(r["item_id"], set()).add(r["account_id"])
             if r["closed_at"] is None:
                 open_ids.setdefault(r["item_id"], set()).add(r["account_id"])
+        currencies: dict[str, dict[str, tuple[str, bool]]] = {}
+        for r in self._rows(
+            "SELECT a.item_id, b.account_id, b.currency, b.currency_exponent FROM balances b"
+            " JOIN accounts a ON a.account_id = b.account_id ORDER BY b.as_of_date"
+        ):  # the latest snapshot wins; Plaid's unofficial codes have exponent 8
+            currencies.setdefault(r["item_id"], {})[r["account_id"]] = (
+                str(r["currency"]),
+                int(r["currency_exponent"]) == UNOFFICIAL_EXPONENT,
+            )
+        history: dict[str, InvestmentHistory | None] = {}
+        for r in self._rows(
+            "SELECT a.item_id, t.date, r.started_at FROM investment_transactions t"
+            " JOIN accounts a ON a.account_id = t.account_id"
+            " LEFT JOIN sync_runs r ON r.run_id = t.added_run_id"
+            " ORDER BY a.item_id, t.date, r.started_at"
+        ):
+            if r["item_id"] not in history:
+                stored = parse_utc(r["started_at"])
+                history[r["item_id"]] = (
+                    InvestmentHistory(str(r["date"]), stored) if stored else None
+                )
+        resync = {
+            r["item_id"]
+            for r in self._rows(
+                "SELECT DISTINCT a.item_id FROM resync_markers m"
+                " JOIN accounts a ON a.account_key = m.account_key"
+                " LEFT JOIN item_products p"
+                "   ON p.item_id = a.item_id AND p.product = 'transactions'"
+                " WHERE m.reason = 'include'"
+                "   AND (p.last_success_at IS NULL OR m.created_at > p.last_success_at)"
+            )
+        }
         out = []
         for r in self._rows(
             "SELECT item_id, institution_name, status, cursor, error_code, archived_at"
@@ -113,21 +155,12 @@ class SqlStateSource:
                     excluded_account_ids=frozenset(excluded.get(iid, ())),
                     open_account_ids=frozenset(open_ids.get(iid, ())),
                     archived=r["archived_at"] is not None,
+                    currencies=currencies.get(iid, {}),
+                    investment_history=history.get(iid),
+                    resync_transactions=iid in resync,
                 )
             )
         return out
-
-    def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None:
-        rows = self._rows(
-            "SELECT b.currency, b.currency_exponent FROM balances b"
-            " JOIN accounts a ON a.account_id = b.account_id"
-            " WHERE a.item_id = ? AND b.account_id = ? ORDER BY b.as_of_date DESC LIMIT 1",
-            (item_id, account_id),
-        )
-        if not rows:
-            return None
-        # Plaid's unofficial codes (crypto) are stored with exponent 8.
-        return str(rows[0]["currency"]), int(rows[0]["currency_exponent"]) == 8
 
 
 __all__ = ["SKIP_STATUSES", "ItemState", "ProductStatus", "SqlStateSource", "StateSource"]
