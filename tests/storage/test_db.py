@@ -175,7 +175,7 @@ def test_new_database_migrates_without_backup() -> None:
         calls.append(1)
         raise AssertionError("nothing to back up")
 
-    assert mig.migrate(backup) == [migrations.LATEST]
+    assert mig.migrate(backup) == [m.VERSION for m in migrations.MIGRATIONS]
     assert calls == []
     assert mig.current_version() == mig.latest_version()
     assert not mig.pending()
@@ -197,11 +197,11 @@ def test_pending_migration_backs_up_first(tmp_path: Path, monkeypatch: Any) -> N
     backup = pre_migration_backup(conn, key, folder)
     assert mig.pending()
     assert mig.migrate(backup) == [m2.VERSION]
-    snaps = sorted(folder.glob("pre-migration-v1-*.sqlcipher"))
+    snaps = sorted(folder.glob(f"pre-migration-v{m2.VERSION - 1}-*.sqlcipher"))
     assert len(snaps) == 3
     newest = max(snaps, key=lambda p: p.stat().st_mtime_ns)
     old = open_encrypted(newest, key)
-    assert migrations.current_version(old) == 1  # the copy holds the pre-migration state
+    assert migrations.current_version(old) == m2.VERSION - 1  # the pre-migration state
     assert old.execute("SELECT value_json FROM settings").fetchone()[0] == "1"
     old.close()
     assert "note" in [r[1] for r in conn.execute("PRAGMA table_info(settings)")]
@@ -220,7 +220,7 @@ def test_failed_backup_stops_the_migration(tmp_path: Path, monkeypatch: Any) -> 
         mig.migrate(lambda: empty)
     with pytest.raises(BackupFailed):
         mig.migrate(lambda: tmp_path / "missing.db")
-    assert mig.current_version() == 1
+    assert mig.current_version() == m2.VERSION - 1
 
 
 def test_schema_from_a_newer_app_is_refused() -> None:
