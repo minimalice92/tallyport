@@ -34,6 +34,7 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 - **Contracts v5:** a `purge-account` worker command for excluded accounts, and restore's `drop_newer_connections` option.
 - **Contracts v6:** `ProviderError` is no longer frozen, so it keeps its error code when it passes through a context manager.
 - **Migration 2:** catalog examples now agree with each money column's sign convention (`v_spending`, `v_monthly_by_category`, `v_balances_latest`). Catalog text only; no view columns change.
+- **Migration 3:** a partial index on live transactions by account and date, so reading `v_transactions` no longer scans every transaction (about 0.4 s to 0.02 s at 50,000 rows). Index only; no view columns change.
 - **Build tools:** cyclonedx-bom added, build-only and owner-approved, for the release SBOM.
 
 ### M4 Worker (merged; owner acceptance at the integration gate)

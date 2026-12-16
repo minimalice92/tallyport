@@ -5,7 +5,7 @@
 
 <h1 align="center">Database schema</h1>
 
-Schema version 2. Views (`v_*`) are the public interface: their
+Schema version 3. Views (`v_*`) are the public interface: their
 columns change only with a major version. Tables may change through migrations.
 Amounts are integer minor units (`*_minor`) with `currency` and `currency_exponent`
 on the same row; every view also gives the exact decimal text in a column without

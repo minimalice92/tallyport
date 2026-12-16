@@ -16,3 +16,4 @@ Open:
 R1 re-check (N1 to N4): all fixed in the contracts change (tray write path for `connection_settings` and `resync_markers`, cutover markers, Link poll error codes, `shared` owner value, out-of-range amounts).
 
 - **Re-adopt a connection after restore (from R4).** Restoring an older backup can drop connections linked after it; their tokens stay in Credential Manager, but nothing can add them back without linking again (one more Item). A worker command could re-create the items row from a kept token through /item/get. Needs a contract change and a UI entry.
+- **Faster `v_spending` (from lane I).** The `spending` tool and `sql` over `v_spending` take about 0.65 s at 50,000 transactions whatever the date range (about 7 full table scans), within the 2 s tool limit but the slowest AI call. Look at the view's plan with migration 3's index in place; an index or a narrower date filter pushed into the view may help. `tests/mcp/test_budget.py` allows 10 scans.

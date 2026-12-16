@@ -88,18 +88,21 @@ BIG_CALLS: list[tuple[str, dict[str, Any]]] = [
 # A tool's time as a multiple of one cold read of v_transactions on the same machine
 # (about 0.4 s for 50,000 rows on a desktop). v_spending pairs transfers across all
 # posted rows, so a spending call costs about 1.7 floors whatever the range.
-FLOOR_FACTOR: Final = {"transactions": 1.4, "spending": 2.2, "sql": 2.2}
+FLOOR_FACTOR: Final = {"transactions": 1.5, "spending": 10.0, "sql": 10.0}
 SLACK_S: Final = 0.15
 
 
 def view_floor(path: Path) -> float:
-    """The best of three cold reads of v_transactions: what any query on it costs."""
+    """This machine's speed: the best of three cold full scans of the transactions
+    table reading every row's stored JSON. No index can shorten it, so it tracks the
+    runner, not the schema (an index once made a v_transactions read nearly free and
+    the ratios meaningless)."""
     best = float("inf")
     for _ in range(3):
         conn = open_encrypted(path, fixture_db.FIXTURE_KEY, read_only=True)
         try:
             started = time.monotonic()
-            conn.execute("SELECT * FROM v_transactions LIMIT 1").fetchall()
+            conn.execute("SELECT count(*), sum(length(plaid_json)) FROM transactions").fetchall()
             best = min(best, time.monotonic() - started)
         finally:
             conn.close()
@@ -124,9 +127,10 @@ def test_fifty_thousand_transactions_stay_capped_and_fast(
         elapsed = time.monotonic() - started
         assert not res.is_error, (name, args, res.text)
         assert len(res.text) <= results.MAX_CHARS, (name, args, len(res.text))
-        # Measured against this machine's own cost of reading the view once, so a slow
-        # runner scales both sides: a tool may read its view about once, never build
-        # every row (a full count, or a hidden-group filter the planner can't push
-        # down), which costs 2.5 times the floor or more.
+        # Measured against this machine's own full scan of the table, so a slow runner
+        # scales both sides. Page tools read through indexes (about 0.5x the scan);
+        # building every row (a full count, or a hidden-group filter the planner can't
+        # push down) costs several scans and fails the 1.5x limit. Spending and sql
+        # over v_spending aggregate everything (about 7x today; see the backlog).
         budget = FLOOR_FACTOR.get(name, 1.0) * floor + SLACK_S
         assert elapsed < budget, (name, args, round(elapsed, 3), round(floor, 3))
