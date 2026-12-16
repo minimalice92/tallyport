@@ -17,6 +17,7 @@ the branding module (rule 25).
 from __future__ import annotations
 
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,12 @@ def datas(role: bi.Role) -> list[tuple[str, str]]:
         dest = bi.branding.ASSETS_ICONS.as_posix()
         out.append((str(icons / bi.branding.ICON_APP), dest))
         out.extend((str(icons / name), dest) for name in bi.branding.ICON_TRAY.values())
+        for doc in bi.TRAY_DOCS:
+            path = bi.ROOT / doc
+            if path.is_file():
+                out.append((str(path), Path(doc).parent.as_posix()))
+            else:
+                warnings.warn(f"{doc} not found; the tray's Help will lack it", stacklevel=2)
     return out
 
 

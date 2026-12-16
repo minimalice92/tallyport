@@ -263,6 +263,27 @@ def toggle_included(store: UserDataStore, account: AccountRow) -> AccountRow:
     return replace(account, included=not account.included)
 
 
+# --- deleting an excluded account's history (purge-account) ------------------------------
+def purge_args(account_key: str) -> list[str]:
+    return [Command.PURGE_ACCOUNT.value, "--account-key", account_key]
+
+
+def can_purge(account: AccountRow) -> bool:
+    """Only an excluded account's history can be deleted (the worker refuses others)."""
+    return not account.included
+
+
+def purge_confirmation(account: AccountRow) -> str:
+    return t("connections.purge_confirm", account=account_label(account))
+
+
+def newly_excluded(before: Sequence[AccountRow], after: Sequence[AccountRow]) -> list[AccountRow]:
+    """Accounts excluded by the last step (update-accounts de-selected them at the bank,
+    or the user excluded them in the dialog): the ones to offer a purge for."""
+    was_included = {a.account_key for a in before if a.included}
+    return [a for a in after if not a.included and a.account_key in was_included]
+
+
 # --- the add-a-bank flow ------------------------------------------------------------------
 class LinkFlow:
     """Link (worker `link` or `update-accounts`), then the assign-accounts dialog, then
