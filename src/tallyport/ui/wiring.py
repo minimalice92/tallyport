@@ -25,6 +25,8 @@ from tallyport.branding import Identity
 from tallyport.contracts.provider import PLAID_API_VERSION, Limits
 from tallyport.platform.windows import TaskScheduler, WindowsMutex
 from tallyport.ui.data import TrayData
+from tallyport.ui.options import sync_startup_setting
+from tallyport.ui.platform import RunKeyStartup
 from tallyport.ui.services import TRIAL_LIMITS, Services
 from tallyport.ui.workerclient import WorkerClient
 
@@ -162,10 +164,13 @@ def build_services(
     if backup_mod is not None and hasattr(backup_mod, "default_service"):
         backup = backup_mod.default_service(identity, local_appdata)
     worker = WorkerClient(identity, work_dir=identity.data_dir(local_appdata) / "run")
+    startup = RunKeyStartup(identity) if getattr(sys, "frozen", False) else None
+    settings = module("settings").DbSettingsStore(conn)
+    sync_startup_setting(settings, startup)
     return Services(
         identity=identity,
         data=TrayData(conn),
-        settings=module("settings").DbSettingsStore(conn),
+        settings=settings,
         user_data=module("userdata").UserDataStore(conn),
         worker=worker,
         sync_mutex=WindowsMutex(identity.mutex_sync),
@@ -178,6 +183,7 @@ def build_services(
         keys=KeysAdapter(keys_mod, store, identity) if keys_mod else None,
         backup=backup,
         scrubber=scrub.default_scrubber() if scrub else None,
+        startup=startup,
         worker_path=worker.command[0] if len(worker.command) == 1 else "",
         versions=versions(),
         close=conn.close,
