@@ -14,10 +14,10 @@ import sqlite3
 from types import ModuleType
 from typing import Any
 
-from tallyport.storage.migrations import m0001_initial
+from tallyport.storage.migrations import m0001_initial, m0002_catalog_sign_examples
 from tallyport.storage.migrations.schema_dsl import CatalogEntry
 
-MIGRATIONS: tuple[ModuleType, ...] = (m0001_initial,)
+MIGRATIONS: tuple[ModuleType, ...] = (m0001_initial, m0002_catalog_sign_examples)
 LATEST = MIGRATIONS[-1].VERSION
 
 
