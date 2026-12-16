@@ -224,9 +224,11 @@ def test_waiting_state_and_unplanned_steps() -> None:
     f = rec.frames[-1]
     assert f["state"] == "waiting" and f["step"] == "wait.plaid_retry"
     assert f["banks"][0]["state"] == "waiting"  # type: ignore[index]
+    assert f["banks"][0]["retry_in_s"] == 15  # type: ignore[index]
     clock.t += 1
     sink.step_started("i", "refresh")  # not in the plan: added with a default estimate
     assert sink.snapshot().state == "running"
+    assert sink.snapshot().banks[0].retry_in_s is None  # cleared once it leaves waiting
     assert sink.snapshot().step == "step.refresh"
     sink.finish(ProgressState.FAILED)
     assert rec.frames[-1]["state"] == "failed" and float(rec.frames[-1]["percent"]) < 100  # type: ignore[arg-type]
