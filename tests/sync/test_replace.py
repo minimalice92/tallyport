@@ -58,12 +58,20 @@ def test_scores() -> None:
     assert score(chk, acct("x", "Everyday Checking", "0000", type_="")) == 0
     assert score(chk, NEW[1]) == 100
     same_but_mask = score(chk, acct("x", "Everyday Checking", "9999"))
-    assert same_but_mask == 30 + 20 + 15 and same_but_mask >= MIN_SCORE
+    assert same_but_mask == MIN_SCORE - 1  # a different mask is a different account
+    assert score(chk, acct("x", "Everyday Checking", None)) == 30 + 20 + 15  # mask unknown
     # name ignores case and punctuation, and either name may match
     assert score(OLD[2], NEW[0]) == 100
     official = acct("x", "Acct", "0000", official="Everyday Checking")
     assert score(chk, official) == 100
     assert score(chk, acct("x", "", "0000")) == 30 + 20 + 35
+
+
+def test_different_known_masks_are_never_suggested() -> None:
+    old = [acct("k1111", "Checking", "1111"), acct("k2222", "Checking", "2222")]
+    new = [acct("n2222", "Checking", "2222"), acct("n3333", "Checking", "3333")]
+    got = {m.old_account_key: m.new_account_id for m in suggest_matches(old, new)}
+    assert got == {"k1111": None, "k2222": "n2222"}  # no 1111 -> 3333
 
 
 def test_one_to_one_and_threshold() -> None:
