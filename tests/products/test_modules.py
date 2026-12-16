@@ -24,6 +24,7 @@ from tallyport.products import ACCOUNTS, REGISTRY, build_registry, investments
 from tallyport.products.accounts import AccountsModule, account_currencies, account_ids
 from tallyport.products.base import (
     Cancelled,
+    InvestmentHistory,
     NoLookups,
     action_for,
     resolve_currency,
@@ -481,9 +482,56 @@ def test_investment_transactions_page_by_offset_and_replace_the_window() -> None
     assert (win.start, win.end) == (dt.date(2024, 12, 15), dt.date(2026, 12, 15))
 
 
+FULL = dt.date(2024, 12, 15)  # 730 days before NOW
+ROLLING = dt.date(2026, 11, 15)  # 30 days before NOW
+
+
+class History:
+    def __init__(self, history: InvestmentHistory | None) -> None:
+        self.history = history
+
+    def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None:
+        return None
+
+    def investment_history(self, item_id: str) -> InvestmentHistory | None:
+        return self.history
+
+
+def test_investments_keep_the_full_window_until_history_stops_moving() -> None:
+    day = dt.timedelta(days=1)
+    today_run = NOW - dt.timedelta(hours=1)
+    # First link: nothing stored, never succeeded.
+    assert window_for(item(), NOW.date()).start_date == FULL
+    # A success yesterday, but no investment transactions stored yet: keep asking.
+    assert window_for(item(last_success=NOW - day), NOW.date()).start_date == FULL
+    # The earliest row arrived in the last successful run (same day): still moving.
+    moving = InvestmentHistory("2025-06-01", NOW - day)
+    assert window_for(item(last_success=NOW - day), NOW.date(), moving).start_date == FULL
+    # Earliest stored yesterday; today's full-window run found nothing older.
+    stable = InvestmentHistory("2025-06-01", NOW - day)
+    assert window_for(item(last_success=today_run), NOW.date(), stable).start_date == ROLLING
+    # Earlier history appeared today (earliest moved, stored today): full again.
+    moved = InvestmentHistory("2024-12-20", today_run)
+    assert window_for(item(last_success=today_run), NOW.date(), moved).start_date == FULL
+    # The module asks the lookups, in fetch and in normalize.
+    fake = FakeProvider(
+        {
+            "/investments/holdings/get": [{"holdings": []}],
+            "/investments/transactions/get": [_inv_page(0, 1, 1)],
+        }
+    )
+    module = InvestmentsModule(clock, History(stable))
+    module.fetch(fake, item(last_success=today_run), never, noop)
+    assert fake.calls_to("/investments/transactions/get")[0].args["start_date"] == ROLLING
+    module = InvestmentsModule(clock, History(None))
+    batch = module.normalize(
+        item(last_success=today_run), [raw("/investments/transactions/get", _inv_page(0, 1, 1))]
+    )
+    assert batch.windows[0].start == FULL
+
+
 def test_investments_rolling_window_and_page_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     later = item(last_success=NOW - dt.timedelta(days=1))
-    assert window_for(later, NOW.date()).start_date == dt.date(2026, 11, 15)
     monkeypatch.setattr(investments, "MAX_PAGES", 1)
     fake = FakeProvider(
         {
