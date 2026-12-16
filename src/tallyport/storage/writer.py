@@ -341,6 +341,71 @@ class DbSyncWriter:
                 self.conn, old_item_id, new_item_id, matches, run_id=run_id, now=self.clock()
             )
 
+    # --- purge an excluded account (worker command purge-account, contract v5) -------
+    def purge_account(self, account_key: str) -> dict[str, int]:
+        """Permanently delete the stored Plaid rows of one EXCLUDED account, in one
+        transaction, and return the rows deleted per table.
+
+        Refuses (WriterError) unless account_keys.included = 0. The tables are found
+        from the schema: every Plaid table with an account_id column (accounts itself
+        excepted), and before them every Plaid table whose foreign key points at one
+        of those (recurring_stream_history). The account_keys and accounts rows stay,
+        so re-including the account later starts clean. Writes an `exclude` resync
+        marker in the same commit."""
+        with transaction(self.conn):
+            found = self.conn.execute(
+                "SELECT included FROM account_keys WHERE account_key = ?", (account_key,)
+            ).fetchone()
+            if found is None:
+                raise WriterError("no such account")
+            if found[0] != 0:
+                raise WriterError("only an excluded account can be purged")
+            ids = [
+                r[0]
+                for r in self.conn.execute(
+                    "SELECT account_id FROM accounts WHERE account_key = ?", (account_key,)
+                )
+            ]
+            marks = ", ".join("?" * len(ids))
+            counts: dict[str, int] = {}
+            scoped, dependents = self._account_scoped_tables()
+            for table, col, parent, parent_col in dependents:
+                n = self.conn.execute(
+                    f"DELETE FROM {table} WHERE {col} IN (SELECT {parent_col}"  # noqa: S608
+                    f" FROM {parent} WHERE account_id IN ({marks}))",
+                    ids,
+                ).rowcount
+                counts[table] = counts.get(table, 0) + n
+            for table in scoped:
+                n = self.conn.execute(
+                    f"DELETE FROM {table} WHERE account_id IN ({marks})",  # noqa: S608
+                    ids,
+                ).rowcount
+                counts[table] = counts.get(table, 0) + n
+            self.conn.execute(
+                "INSERT INTO resync_markers (created_at, reason, account_key, run_id)"
+                " VALUES (?, 'exclude', ?, NULL)",
+                (self.clock(), account_key),
+            )
+        return counts
+
+    def _account_scoped_tables(
+        self,
+    ) -> tuple[list[str], list[tuple[str, str, str, str]]]:
+        """(Plaid tables with an account_id column, other than accounts) and the
+        (table, column, parent, parent column) foreign keys of Plaid tables that
+        point at one of them."""
+        scoped = sorted(
+            t for t in PLAID_TABLES if t != "accounts" and self.info(t).has("account_id")
+        )
+        dependents = []
+        for t in sorted(PLAID_TABLES - set(scoped)):
+            for fk in self.conn.execute(f"PRAGMA foreign_key_list({t})"):
+                parent, col, parent_col = fk[2], fk[3], fk[4]
+                if parent in scoped:
+                    dependents.append((t, col, parent, parent_col))
+        return scoped, dependents
+
     # --- helpers ---------------------------------------------------------------------------
     def info(self, table: str) -> TableInfo:
         if table not in self._info:
@@ -801,6 +866,10 @@ class ThreadedSyncWriter:
         result: replace.ReplaceResult = self._submit(
             lambda w: w.apply_replace(run_id, old_item_id, new_item_id, matches)
         ).result()
+        return result
+
+    def purge_account(self, account_key: str) -> dict[str, int]:
+        result: dict[str, int] = self._submit(lambda w: w.purge_account(account_key)).result()
         return result
 
     def close(self) -> None:
