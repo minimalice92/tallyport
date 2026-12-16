@@ -60,6 +60,7 @@ def attach(app: Any) -> None:  # pragma: no cover (needs a display)
         log.exception("notifications unavailable")
     from tallyport.ui.updates import UpdateWatcher
 
+    attach_ai(app)
     center = getattr(app, "notifications", None)
     app.updates = UpdateWatcher(
         c, state_file, notifier, app.on_action, state=center.state if center else None
@@ -70,6 +71,25 @@ def attach(app: Any) -> None:  # pragma: no cover (needs a display)
     state = state_file.load()
     if wizard.needed(state):
         wx.CallAfter(run_wizard, app, state_file)
+
+
+def attach_ai(app: Any) -> None:  # pragma: no cover (real child process)
+    """Supervise lane I's HTTP server process (ai.enabled and ai.http_enabled)."""
+    import wx
+
+    from tallyport.ui.aiaccess import AiHost, Tokens, lane_i_factory
+
+    s, c = app.services, app.controller
+    if s.secrets is None:
+        return
+    c.ai = AiHost(
+        s.settings,
+        lane_i_factory(s.identity),
+        Tokens(s.secrets, s.identity),
+        on_port=lambda _p: wx.CallAfter(c.emit_status),
+    )
+    c.listeners.append(c.ai)
+    c.ai.apply()
 
 
 def run_wizard(app: Any, state_file: Any) -> None:  # pragma: no cover (needs a display)

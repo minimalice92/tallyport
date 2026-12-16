@@ -128,6 +128,11 @@ class OptionsPage(wx.ScrolledWindow):  # pragma: no cover (needs a display)
             ]
         if group is Group.EXPORT and self.c.s.csv is not None:
             return [(t("export.button"), self._export_csv)]
+        if group is Group.AI:
+            return [
+                (t("ai.details"), self._ai_details),
+                (t("ai.setup"), self._ai_setup),
+            ]
         if group is Group.ADVANCED:
             return [
                 (t("advanced.open_data"), self._open_data),
@@ -172,7 +177,15 @@ class OptionsPage(wx.ScrolledWindow):  # pragma: no cover (needs a display)
         if self._loading:
             return
         s, ctrl = self.controls[key]
-        self.m.set(key, self._read(s, ctrl))
+        value = self._read(s, ctrl)
+        if (
+            key == "ai.allow_other_devices"
+            and value
+            and not confirm(self, t("ai.other_devices_warning", cli=self.c.s.identity.exe_cli))
+        ):
+            ctrl.SetValue(False)
+            return
+        self.m.set(key, value)
         self.changed()
 
     def refresh(self) -> None:
@@ -294,6 +307,19 @@ class OptionsPage(wx.ScrolledWindow):  # pragma: no cover (needs a display)
             return
         if self.c.on_restore is not None and confirm(self, t("restore.restart")):
             self.c.on_restore()  # closes the data, restores, starts again
+
+    def _ai_details(self, _e: Any) -> None:
+        from tallyport.ui.wxui.ai import ConnectionDialog
+
+        if self.c.ai is None or self.c.ai.url() is None:
+            show_message(self, UserMessage(t("ai.http_off"), "", is_error=False))
+            return
+        run_dialog(ConnectionDialog(self, self.c.ai))
+
+    def _ai_setup(self, _e: Any) -> None:
+        from tallyport.ui.wxui.ai import SetupDialog
+
+        run_dialog(SetupDialog(self, self.c.ai, self.c.s.identity))
 
     def _export_csv(self, _e: Any) -> None:
         from tallyport.ui.wxui.export import ExportDialog

@@ -144,6 +144,8 @@ class TrayApp:  # pragma: no cover (needs a display; gui marker and hands-on che
         """Close the tray, the window and the database, keeping the process (restore
         needs the database closed, then a new TrayApp starts on the restored data)."""
         self.timer.Stop()
+        if self.controller.ai is not None:
+            self.controller.ai.stop()
         self.tray.RemoveIcon()
         self.tray.Destroy()
         self.window.Destroy()
