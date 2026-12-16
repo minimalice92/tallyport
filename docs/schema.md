@@ -3,7 +3,7 @@
 
 # Database schema
 
-Schema version 1. Views (`v_*`) are the public interface: their
+Schema version 2. Views (`v_*`) are the public interface: their
 columns change only with a major version. Tables may change through migrations.
 Amounts are integer minor units (`*_minor`) with `currency` and `currency_exponent`
 on the same row; every view also gives the exact decimal text in a column without
@@ -64,10 +64,10 @@ Latest balance per account.
 | `as_of_date` | TEXT | Date of the balance. |  |  |  |
 | `current_minor` | INTEGER | Current balance; for credit and loans, the amount owed. | minor units | Plaid's sign: positive = owed | -1234 |
 | `current` | TEXT | Current balance; for credit and loans, the amount owed. Exact decimal text. | currency units | Plaid's sign: positive = owed | -12.34 |
-| `available_minor` | INTEGER | Available balance. | minor units | positive | -1234 |
-| `available` | TEXT | Available balance. Exact decimal text. | currency units | positive | -12.34 |
-| `limit_minor` | INTEGER | Credit limit. | minor units | positive | -1234 |
-| `limit` | TEXT | Credit limit. Exact decimal text. | currency units | positive | -12.34 |
+| `available_minor` | INTEGER | Available balance. | minor units | positive | 123456 |
+| `available` | TEXT | Available balance. Exact decimal text. | currency units | positive | 1234.56 |
+| `limit_minor` | INTEGER | Credit limit. | minor units | positive | 500000 |
+| `limit` | TEXT | Credit limit. Exact decimal text. | currency units | positive | 5000.00 |
 | `currency` | TEXT | Currency code; totals never mix currencies. |  |  | USD |
 | `currency_exponent` | INTEGER | Decimal places of the minor unit. |  |  | 2 |
 | `source` | TEXT | Where the row came from; always plaid in this release. Values: plaid,manual. |  |  | plaid |
@@ -160,8 +160,8 @@ Spending per month, group, category and currency.
 | `category_primary` | TEXT | Category code. |  |  |  |
 | `currency` | TEXT | Currency code; totals never mix currencies. |  |  | USD |
 | `currency_exponent` | INTEGER | Decimal places of the minor unit. |  |  | 2 |
-| `total_minor` | INTEGER | Total spent. | minor units | positive = money out | -1234 |
-| `total` | TEXT | Total spent. Exact decimal text. | currency units | positive = money out | -12.34 |
+| `total_minor` | INTEGER | Total spent. | minor units | positive = money out | 1234 |
+| `total` | TEXT | Total spent. Exact decimal text. | currency units | positive = money out | 12.34 |
 | `count` | INTEGER | Number of transactions. |  |  |  |
 | `source` | TEXT | Where the row came from; always plaid in this release. Values: plaid,manual. |  |  | plaid |
 
@@ -270,8 +270,8 @@ Posted outflows, positive amounts. Card payments and transfers are left out when
 | `category_primary` | TEXT | Category code. |  |  |  |
 | `category_detailed` | TEXT | Detailed code. |  |  |  |
 | `category_name` | TEXT | Readable name. |  |  |  |
-| `amount_minor` | INTEGER | Amount spent. | minor units | positive = money out | -1234 |
-| `amount` | TEXT | Amount spent. Exact decimal text. | currency units | positive = money out | -12.34 |
+| `amount_minor` | INTEGER | Amount spent. | minor units | positive = money out | 1234 |
+| `amount` | TEXT | Amount spent. Exact decimal text. | currency units | positive = money out | 12.34 |
 | `currency` | TEXT | Currency code; totals never mix currencies. |  |  | USD |
 | `currency_exponent` | INTEGER | Decimal places of the minor unit. |  |  | 2 |
 | `source` | TEXT | Where the row came from; always plaid in this release. Values: plaid,manual. |  |  | plaid |
