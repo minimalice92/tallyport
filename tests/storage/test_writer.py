@@ -539,3 +539,89 @@ def test_minimal_item_row_then_details(w: DbSyncWriter) -> None:
         "2026-11-30T10:00:00Z",
     )
     assert one(w, "SELECT COUNT(*) FROM items") == (1,)
+
+
+ACCOUNT_TABLES = (
+    "balances",
+    "investment_holdings",
+    "investment_transactions",
+    "liabilities_credit",
+    "liabilities_loans",
+    "recurring_streams",
+    "transactions",
+)
+
+
+def fixture_writer() -> DbSyncWriter:
+    from tallyport.testing import fixture_db
+
+    return DbSyncWriter(fixture_db.build(None), clock=clock())
+
+
+def held(conn: Any, key: str) -> dict[str, int]:
+    ids = "SELECT account_id FROM accounts WHERE account_key = ?"
+    counts = {
+        t: conn.execute(
+            f"SELECT COUNT(*) FROM {t} WHERE account_id IN ({ids})",
+            (key,),
+        ).fetchone()[0]
+        for t in ACCOUNT_TABLES
+    }
+    counts["recurring_stream_history"] = conn.execute(
+        "SELECT COUNT(*) FROM recurring_stream_history WHERE stream_id IN"
+        f" (SELECT stream_id FROM recurring_streams WHERE account_id IN ({ids}))",
+        (key,),
+    ).fetchone()[0]
+    return counts
+
+
+def test_purge_account_deletes_only_that_accounts_plaid_rows() -> None:
+    w = fixture_writer()
+    keys = [r[0] for r in w.conn.execute("SELECT account_key FROM account_keys")]
+    kept = {t: one(w, f"SELECT COUNT(*) FROM {t}")[0] for t in ("accounts", "account_keys")}
+    seen: set[str] = set()
+    for key in keys:
+        expected = held(w.conn, key)
+        others = {t: one(w, f"SELECT COUNT(*) FROM {t}")[0] - n for t, n in expected.items()}
+        w.conn.execute("UPDATE account_keys SET included = 0 WHERE account_key = ?", (key,))
+        counts = w.purge_account(key)
+        assert set(counts) == set(expected)  # the table list comes from the schema
+        assert counts == expected
+        assert held(w.conn, key) == dict.fromkeys(expected, 0)
+        assert {t: one(w, f"SELECT COUNT(*) FROM {t}")[0] for t in others} == others
+        assert one(
+            w, "SELECT reason FROM resync_markers WHERE account_key = ? ORDER BY rowid DESC", key
+        ) == ("exclude",)
+        seen |= {t for t, n in counts.items() if n}
+    assert seen == set(ACCOUNT_TABLES) | {"recurring_stream_history"}
+    assert {t: one(w, f"SELECT COUNT(*) FROM {t}")[0] for t in kept} == kept
+    assert one(w, "PRAGMA foreign_key_check") is None
+
+
+def test_purge_account_refuses_an_included_or_unknown_account() -> None:
+    w = fixture_writer()
+    key = one(w, "SELECT account_key FROM account_keys WHERE included = 1")[0]
+    before = held(w.conn, key)
+    markers = one(w, "SELECT COUNT(*) FROM resync_markers")
+    with pytest.raises(WriterError, match="excluded"):
+        w.purge_account(key)
+    with pytest.raises(WriterError, match="no such account"):
+        w.purge_account("acct_nobody0000")
+    assert held(w.conn, key) == before
+    assert one(w, "SELECT COUNT(*) FROM resync_markers") == markers
+
+
+def test_threaded_purge_account() -> None:
+    tw = ThreadedSyncWriter(fixture_writer)
+    try:
+        key = "acct_card00001"
+        with pytest.raises(WriterError):
+            tw.purge_account(key)
+        tw._submit(
+            lambda w: w.conn.execute(
+                "UPDATE account_keys SET included = 0 WHERE account_key = ?", (key,)
+            )
+        ).result()
+        assert tw.purge_account(key)["transactions"] > 0
+    finally:
+        tw.close()
