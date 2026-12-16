@@ -25,6 +25,7 @@ from tallyport.branding import Identity
 from tallyport.contracts.provider import PLAID_API_VERSION, Limits
 from tallyport.platform.windows import TaskScheduler, WindowsMutex
 from tallyport.ui.data import TrayData
+from tallyport.ui.platform import RunKeyStartup
 from tallyport.ui.services import TRIAL_LIMITS, Services
 from tallyport.ui.workerclient import WorkerClient
 
@@ -178,6 +179,7 @@ def build_services(
         keys=KeysAdapter(keys_mod, store, identity) if keys_mod else None,
         backup=backup,
         scrubber=scrub.default_scrubber() if scrub else None,
+        startup=RunKeyStartup(identity) if getattr(sys, "frozen", False) else None,
         worker_path=worker.command[0] if len(worker.command) == 1 else "",
         versions=versions(),
         close=conn.close,
