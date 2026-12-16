@@ -128,8 +128,11 @@ class AiHost:
         self.config: HostConfig | None = None
         self.child: Child | None = None
         self.port: int | None = None
+        self.suspended = False  # off while the database key changes (review R5)
 
     def apply(self) -> None:
+        if self.suspended:
+            return
         want = wanted(self.settings)
         if want is None:
             self.stop()
@@ -160,6 +163,16 @@ class AiHost:
                 log.exception("could not stop the AI access server")
         if self.port is not None:
             self._port_changed(None)
+
+    def suspend(self) -> None:
+        """Stop the child and keep it stopped (its reader holds the database open)
+        until resume(); settings changes meanwhile are applied then."""
+        self.suspended = True
+        self.stop()
+
+    def resume(self) -> None:
+        self.suspended = False
+        self.apply()
 
     def url(self) -> str | None:
         return self.child.url if self.child is not None else None

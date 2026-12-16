@@ -328,7 +328,16 @@ class LocalLinkSession:
         if not self._commit(update):
             return LinkOutcome(mode, item_id, error_code=LINK_RECORD_FAILED)
         if deselected:
-            self.on_deselected(item_id, deselected)
+            try:
+                self.on_deselected(item_id, deselected)
+            except Exception as ex:
+                # The Item and its accounts are recorded: never a reason to re-link
+                # (rule 3). The accounts stay included; Connections can exclude them.
+                log.error(
+                    "could not exclude %d accounts no longer shared: %s",
+                    len(deselected),
+                    type(ex).__name__,
+                )
         return LinkOutcome(mode, item_id, error_code=health.item_error(got))
 
     def _ctx(self, item_id: str) -> ItemContext:

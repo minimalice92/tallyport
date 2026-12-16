@@ -278,9 +278,15 @@ class Worker:
             str(self.s.settings.get("schedule.paused_until") or ""), self.env.now()
         )
 
-    def _skip(self, trigger: str, refresh: bool, reason: str) -> int:
-        run_id = self.s.begin_run(trigger, refresh=refresh)
-        self.s.finish_run(run_id, RunResult.SKIPPED.value, reason)
+    def _skip(self, trigger: str, refresh: bool, reason: str) -> int | None:
+        """Log the skipped run in sync_runs. Never fails: the sync that holds the locks
+        may keep the database busy past the timeout, and a skip is still a skip (R5)."""
+        try:
+            run_id = self.s.begin_run(trigger, refresh=refresh)
+            self.s.finish_run(run_id, RunResult.SKIPPED.value, reason)
+        except Exception as ex:
+            log.warning("sync skipped (%s); not recorded: %s", reason, type(ex).__name__)
+            return None
         log.info("sync %s skipped: %s", run_id, reason)
         return run_id
 

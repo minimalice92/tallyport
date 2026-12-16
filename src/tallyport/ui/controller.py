@@ -74,6 +74,7 @@ class TrayController:
         self.holding = False  # syncs held while the assign-accounts dialog is open
         self.release: ReleaseInfo | None = None  # a newer release, from the update check
         self.ai: Any = None  # the AI access host (aiaccess.AiHost), set once the tray is up
+        self.data_closed = False  # the tray's connection is closed for a key change (R5)
         self.on_job_done: list[Callable[[JobResult], None]] = []
         self._last_status = float("-inf")
         self._last_tooltip = float("-inf")
@@ -110,6 +111,8 @@ class TrayController:
 
     def refresh_status(self) -> None:
         self._last_status = self.mono()
+        if self.data_closed:
+            return
         try:
             self.status = self.s.data.status()
             self.last_run = self.s.data.last_run()
@@ -119,6 +122,8 @@ class TrayController:
         self._emit("status_changed")
 
     def paused(self) -> bool:
+        if self.data_closed:
+            return False
         try:
             return pause_mod.is_paused(self.s.settings, self.now())
         except Exception:
@@ -269,11 +274,15 @@ class TrayController:
         *,
         quiet: bool = False,
         extra_files: Sequence[Path] = (),
+        before_done: Callable[[], None] | None = None,
     ) -> bool:
         """Start any worker command; its failure is told in words (unless `quiet`: the
-        caller tells), then `on_done` runs. `extra_files` are deleted when it ends."""
+        caller tells), then `on_done` runs. `extra_files` are deleted when it ends.
+        `before_done` runs first, before the status is read again."""
 
         def done(result: JobResult) -> None:
+            if before_done is not None:
+                before_done()
             self._after_job(result)
             msg = None if quiet else job_message(result, self.bank_names())
             if msg is not None and result.code is not ExitCode.SECRETS_UNAVAILABLE:
@@ -291,6 +300,41 @@ class TrayController:
         self, command: Command, item_id: str, on_done: Callable[[JobResult], None] | None = None
     ) -> bool:
         return self.run_command(item_args(command, item_id), on_done)
+
+    def rotate_key(self, on_done: Callable[[JobResult], None] | None = None) -> bool:
+        """Change database key. The worker needs the database to itself (it leaves WAL
+        to re-encrypt), so the tray closes its own connection and stops AI access
+        (the HTTP child's reader) first, and opens both again when the job ends,
+        whatever its outcome (review R5)."""
+        if self.busy():
+            return False
+        self._close_data()
+        started = self.run_command(
+            [Command.ROTATE_KEY.value], on_done, before_done=self._reopen_data
+        )
+        if not started:
+            self._reopen_data()
+        return started
+
+    def _close_data(self) -> None:
+        self.data_closed = True
+        if self.ai is not None:
+            self.ai.suspend()
+        try:
+            self.s.suspend_database()
+        except Exception:
+            log.exception("could not close the database before a key change")
+
+    def _reopen_data(self) -> None:
+        try:
+            self.s.resume_database()
+        except Exception as ex:
+            log.error("could not open the database after a key change: %s", type(ex).__name__)
+            self.enter_recovery()  # keys or file unusable: Restore or new keys (F31)
+            return
+        self.data_closed = False
+        if self.ai is not None:
+            self.ai.resume()
 
     def busy(self) -> bool:
         """A worker command or a sync is running: Link and similar must wait."""

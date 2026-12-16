@@ -110,3 +110,7 @@ class Services:
     worker_path: str = ""
     versions: dict[str, str] = field(default_factory=dict)
     close: Callable[[], None] = lambda: None
+    # Close the tray's connection while the worker changes the database key, and open
+    # it again with the new key afterwards (review R5).
+    suspend_database: Callable[[], None] = lambda: None
+    resume_database: Callable[[], None] = lambda: None

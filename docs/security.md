@@ -44,7 +44,7 @@ No secret is ever written to a plain file, the registry, a command line, an envi
 
 ## Keys and passphrases
 
-- **Database key:** random, 256-bit, created at first run. There is no passphrase mode. **Options → Advanced → Change database key** re-encrypts the database with a new key; make a new backup afterwards.
+- **Database key:** random, 256-bit, created at first run. There is no passphrase mode. **Options → Advanced → Change database key** re-encrypts the database with a new key; AI access pauses while it runs, and an AI app reading through its own `tallyport-cli mcp` must be closed first. Make a new backup afterwards.
 - **Backup passphrase:** set in the first-run wizard. Each backup holds the database and an encrypted copy of your bank connection tokens, so a restore on another PC never needs a bank to be connected again. The key derivation parameters are stored in each backup, so later versions can strengthen them and still read older backups.
 - **If you lose everything:** without the Credential Manager entries and without the backup passphrase, the data cannot be recovered by anyone. Tallyport says so when you set the passphrase.
 - **After an administrator resets your Windows password** (not an ordinary password change), Windows can no longer decrypt Credential Manager. Tallyport then opens its recovery screen: restore from a backup with the passphrase. See [Troubleshooting](troubleshooting.md#the-app-says-it-cant-open-your-data).

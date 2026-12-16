@@ -369,6 +369,12 @@ def sync_lock_path(identity: Identity, local_appdata: str | None = None) -> Path
     return db.with_name(db.name + ".sync-lock")
 
 
+def migration_lock_path(identity: Identity, local_appdata: str | None = None) -> Path:
+    """The lock that lets one process at a time migrate the database (review R5)."""
+    db = identity.database_path(local_appdata)
+    return db.with_name(db.name + ".migrate-lock")
+
+
 # --- Process start time (start-up measurement, plan: Sync performance item 7) ----------
 
 

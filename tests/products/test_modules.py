@@ -336,6 +336,18 @@ def test_transactions_unknown_fields_and_removed_paths() -> None:
 # --- liabilities ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("subtype", "kind"),
+    [("home equity", "home_equity"), ("line of credit", "other"), ("auto", "auto"), ("x", "other")],
+)
+def test_loan_type_from_the_account_subtype(subtype: str, kind: str) -> None:
+    """R5 (M4b): a line of credit is not a home-equity loan."""
+    from tallyport.products.liabilities import _ctx_for
+
+    accounts = {"a1": {"subtype": subtype, "balances": {"iso_currency_code": "USD"}}}
+    assert _ctx_for({}, accounts, None, {"account_id": "a1"})["loan_type"] == kind
+
+
 def test_liabilities_on_recorded_sandbox() -> None:
     resp = recorded("user_good", "09")
     module = LiabilitiesModule(clock)

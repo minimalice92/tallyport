@@ -14,7 +14,6 @@ from typing import Any
 import wx
 
 from tallyport.contracts.settings import Group, Setting
-from tallyport.contracts.worker import Command
 from tallyport.ui import options as model
 from tallyport.ui.controller import TrayController
 from tallyport.ui.errors import UserMessage
@@ -336,7 +335,7 @@ class OptionsPage(wx.ScrolledWindow):  # pragma: no cover (needs a display)
 
     def _rotate_key(self, _e: Any) -> None:
         if not self.c.busy() and confirm(self, t("advanced.rotate_key_confirm")):
-            self.c.run_command([Command.ROTATE_KEY.value], self._command_done)
+            self.c.rotate_key(self._command_done)  # closes the tray's data meanwhile (R5)
 
     def _command_done(self, result: Any) -> None:
         if result.ok and result.message_key:

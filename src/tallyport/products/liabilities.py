@@ -165,7 +165,9 @@ _SUBTYPE_KIND: Final = {
     "auto": "auto",
     "personal": "personal",
     "home equity": "home_equity",
-    "line of credit": "home_equity",
+    # A plain line of credit is not secured on a home: "other" (the schema's allowed
+    # values have no line-of-credit kind; review R5).
+    "line of credit": "other",
 }
 
 
