@@ -1,7 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# Architecture
+# <img src="../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> Architecture
 
 For contributors. The full specification is `docs/PLAN.md`. This page shows how the
 pieces fit and where each one lives.

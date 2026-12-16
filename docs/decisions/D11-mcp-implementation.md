@@ -1,6 +1,4 @@
-<img src="../../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# D11: MCP implementation
+# <img src="../../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> D11: MCP implementation
 
 Status: settled, 2026-12-14
 

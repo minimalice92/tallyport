@@ -1,6 +1,4 @@
-<img src="../../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# D13: Public name
+# <img src="../../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> D13: Public name
 
 Status: settled, 2026-12-14
 

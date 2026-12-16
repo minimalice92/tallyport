@@ -43,6 +43,7 @@ TRANSACTIONS_DEFAULT_DAYS: Final = 30
 HISTORY_DEFAULT_DAYS: Final = 365
 HISTORY_MAX_POINTS: Final = 60
 _MAX_EXPONENT: Final = 8  # the largest minor-unit exponent money.py knows (crypto)
+COUNT_AHEAD: Final = 1000  # transactions counts at most this many matches past the page
 _SCAN_ROWS: Final = 20000  # rows a tool reads at most before aggregating in Python
 MAX_ARG_CHARS: Final = 500
 MAX_SQL_CHARS: Final = 20000
@@ -81,6 +82,9 @@ class Tool:
     params: tuple[Param, ...]
     handler: Callable[[Ctx, dict[str, Any]], str]
     needs_sql: bool = False
+    # Takes an expression the AI writes (SQL): runs behind the hidden-group barrier.
+    # Every other tool binds its arguments as values only.
+    user_sql: bool = False
 
     def definition(self) -> dict[str, Any]:
         schema: dict[str, Any] = {
@@ -453,13 +457,20 @@ def t_transactions(ctx: Ctx, a: dict[str, Any]) -> str:
     offset = decode_cursor(a)
     limit = row_limit(a)
     cols = ", ".join(f"{allowed[f]} AS f_{f}" for f in fields)
+    # One pass over the view, in index order: the matches are counted only up to
+    # `cap`, because counting every match means building every row.
+    cap = offset + limit + COUNT_AHEAD
     rows = ctx.q(
-        f"SELECT {cols}, COUNT(*) OVER () AS total_rows FROM {view}{w.sql()}"  # noqa: S608
-        " ORDER BY date DESC, transaction_id DESC LIMIT ? OFFSET ?",
-        [*w.params, limit, offset],
+        f"WITH m AS (SELECT {cols}, date AS s_date, transaction_id AS s_id"  # noqa: S608
+        f" FROM {view}{w.sql()} ORDER BY date DESC, transaction_id DESC LIMIT ?)"
+        " SELECT *, COUNT(*) OVER () AS total_rows FROM m"
+        " ORDER BY s_date DESC, s_id DESC LIMIT ? OFFSET ?",
+        [*w.params, cap + 1, limit, offset],
         max_rows=None,
     )
-    total = rows[0]["total_rows"] if rows else None
+    counted = rows[0]["total_rows"] if rows else None
+    total = None if counted is None else min(counted, cap)
+    at_least = counted is not None and counted > cap
     head = ctx.header(
         f"{start}..{end}",
         "pending only" if pending else "",
@@ -484,6 +495,7 @@ def t_transactions(ctx: Ctx, a: dict[str, Any]) -> str:
         fields,
         table,
         total=total,
+        at_least=at_least,
         offset=offset,
         cursor_args=a,
         hint="narrow the range or use spending for totals",
@@ -914,6 +926,7 @@ TOOLS: Final[tuple[Tool, ...]] = (
         (Param("query", "string", "one SELECT", required=True), LIMIT, CURSOR),
         t_sql,
         needs_sql=True,
+        user_sql=True,
     ),
 )
 BY_NAME: Final = {t.name: t for t in TOOLS}
@@ -1023,7 +1036,8 @@ class Toolbox:
     def _run(self, tool: Tool, arguments: Mapping[str, Any]) -> ToolResult:
         try:
             args = check_args(tool, arguments)
-            with data.session(self.opener, ident=self.ident) as s:
+            # The barrier guards user expressions; only the sql tool takes any.
+            with data.session(self.opener, ident=self.ident, barrier=tool.user_sql) as s:
                 if not s.settings.enabled:
                     return ToolResult(self._off_text(), True)
                 if tool.needs_sql and not s.settings.allow_sql:
