@@ -60,6 +60,28 @@ class StartupEntry(Protocol):
     def set(self, enabled: bool) -> None: ...
 
 
+class SecretContext(Protocol):
+    """What the Plaid keys, passphrase and Restore dialogs need. Services has it, and
+    so does the recovery kit built when the database can't be opened."""
+
+    @property
+    def keys(self) -> KeyService | None: ...
+    @property
+    def backup(self) -> BackupService | None: ...
+    @property
+    def settings(self) -> SettingsStore | None: ...
+
+
+@dataclass
+class RecoveryKit:
+    """The parts that work without the database (recovery screen, F31)."""
+
+    identity: Identity
+    keys: KeyService | None = None
+    backup: BackupService | None = None
+    settings: SettingsStore | None = None
+
+
 @dataclass
 class Services:
     identity: Identity
