@@ -24,6 +24,7 @@ class UiState:
     health: dict[str, str] = field(default_factory=dict)  # connection_id -> last told
     consent_told: dict[str, int] = field(default_factory=dict)  # id -> days threshold
     last_summary: str = ""  # ISO UTC of the last weekly summary
+    update_told: str = ""  # the release version already notified
 
 
 class UiStateFile:

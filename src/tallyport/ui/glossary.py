@@ -440,6 +440,14 @@ TEXT: Final[Mapping[str, str]] = {
     "view.v_holdings_latest": "Investment holdings",
     "view.v_status": "Bank connection status",
     "view.v_resync_markers": "Resync markers",
+    # --- App updates (F17): the app only opens the link; it never downloads -------------
+    "update.available": "Version {version} is available.",
+    "update.whats_new": "&What's new",
+    "update.download": "&Download",
+    "update.notes_title": "What's new in {version}",
+    "update.no_notes": "The release has no notes.",
+    "update.notify.title": "{app} {version} is available",
+    "update.notify.body": "Open {app} to see what's new and download it.",
     # --- Recovery screen (F31) ------------------------------------------------------------
     "recovery.title": "{app} can't open your data",
     "recovery.body": "The keys {app} keeps in Windows Credential Manager are missing or "

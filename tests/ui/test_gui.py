@@ -132,3 +132,23 @@ def test_export_dialog(wx_app: Any, services: Services, fixture_conn: Any) -> No
     pump(wx_app, 200)
     assert dlg.choices and dlg._request().view == "v_transactions"
     dlg.Destroy()
+
+
+def test_update_line(wx_app: Any, services: Services) -> None:
+    import datetime as dt
+
+    from tallyport.contracts.services import ReleaseInfo
+    from tallyport.ui.controller import TrayController
+    from tallyport.ui.wxui.general import GeneralPage
+
+    class Tray:
+        def show(self, tray: Any) -> None:
+            pass
+
+    frame = __import__("wx").Frame(None)
+    c = TrayController(services, Tray())
+    c.release = ReleaseInfo("9.9.9", "https://github.com/x", dt.datetime.now(dt.UTC), None, "")
+    page = GeneralPage(frame, c, lambda: None)
+    pump(wx_app, 100)
+    assert "9.9.9" in page.update_text.GetLabel()
+    frame.Destroy()
