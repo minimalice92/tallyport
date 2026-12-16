@@ -3,7 +3,7 @@
 
 <h1 align="center">Releasing</h1>
 
-For maintainers. A release is built only by CI from a tag on the main repository; nobody uploads a locally built executable. This page is the checklist; the build itself is `packaging/build.py` and the packaging workflow (proposed in `packaging/ci-proposal.yml`, added to `.github/workflows/` by the coordinator).
+For maintainers. A release is built only by CI from a tag on the main repository; nobody uploads a locally built executable. This page is the checklist; the build itself is `packaging/build.py` and the packaging workflow, `.github/workflows/packaging.yml` (actions pinned by commit SHA; Inno Setup pinned by version and the SHA-256 GitHub records for the release asset; to move to a newer Inno Setup, update `INNO_VERSION` and `INNO_SHA256` together from `gh api repos/jrsoftware/issrc/releases/tags/is-<version>`).
 
 ## What a release contains
 
