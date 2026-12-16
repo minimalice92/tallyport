@@ -5,6 +5,8 @@ hidden groups, the sql switch and self-healing messages (plan: AI access)."""
 from __future__ import annotations
 
 import datetime as dt
+import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -524,15 +526,63 @@ def test_huge_inputs_stay_small(make_toolbox: MakeToolbox, name: str, args: dict
     assert res.is_error and len(res.text) < 1000
 
 
-def test_user_sql_memory_is_bounded(make_toolbox: MakeToolbox) -> None:
-    box, _, _ = make_toolbox({"ai.allow_sql": True})
-    for sql in (
+HEAP_SCRIPT = """
+import json, sys
+from pathlib import Path
+from {data} import enable_heap_cap
+from {tools} import Toolbox
+from {reader} import open_reader
+from {conftest} import fixture_store
+enable_heap_cap()
+store = fixture_store()
+box = Toolbox(lambda: open_reader(store, path=Path(sys.argv[1])))
+out = []
+for sql in sys.argv[2:]:
+    r = box.call_tool("sql", {{"query": sql}})
+    out.append([r.is_error, r.text[:200]])
+print(json.dumps(out))
+"""
+
+
+def test_user_sql_memory_is_bounded(make_toolbox: MakeToolbox, tmp_path: Path) -> None:
+    """In its own process, as the CLI runs it: the heap cap is per process and can
+    only be lowered, so it must never be set in the test (or tray) process."""
+    import subprocess
+    import sys
+
+    from tallyport.reader import __name__ as reader_name
+    from tests.mcp import conftest
+
+    box, path, _ = make_toolbox({"ai.allow_sql": True})
+    script = tmp_path / "heap.py"
+    script.write_text(
+        HEAP_SCRIPT.format(
+            data=data.__name__,
+            tools=tools.__name__,
+            reader=reader_name,
+            conftest=conftest.__name__,
+        ),
+        encoding="utf-8",
+    )
+    root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root / "src"), str(root)])}
+    queries = [
         "SELECT zeroblob(5e8) AS a, zeroblob(5e8) AS b",
         "SELECT length(printf('%.*c', 600000000, 'x'))",
-    ):
-        res = box.call_tool("sql", {"query": sql})
-        assert res.is_error and "too much memory" in res.text
-    assert not box.call_tool("sql", {"query": "SELECT 1"}).is_error  # still fine after
+        "SELECT 1",
+    ]
+    proc = subprocess.run(
+        [sys.executable, str(script), str(path), *queries],
+        capture_output=True,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode(errors="replace")[-2000:]
+    results_ = json.loads(proc.stdout)
+    for is_error, text in results_[:2]:
+        assert is_error and "too much memory" in text
+    assert results_[2][0] is False  # still fine after
     wide = "SELECT " + ", ".join(f"{i} AS c{i}" for i in range(150))
     res = box.call_tool("sql", {"query": wide})
     assert res.is_error and "columns" in res.text
@@ -540,6 +590,29 @@ def test_user_sql_memory_is_bounded(make_toolbox: MakeToolbox) -> None:
     assert len(long_cells) < 1000
     dupes = text_of(box, "sql", {"query": "SELECT 1, 1, 'a' AS x"})
     assert "1\t1\ta" in dupes
+
+
+def test_heap_cap_is_off_unless_enabled(make_toolbox: MakeToolbox, master_db: Path) -> None:
+    box, _, _ = make_toolbox()
+    text_of(box, "status")
+    conn = open_encrypted(master_db, fixture_db.FIXTURE_KEY, read_only=True)
+    try:
+        assert not data.heap_cap_enabled()
+        assert conn.execute("PRAGMA hard_heap_limit").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_user_sql_stops_at_the_character_budget(make_toolbox: MakeToolbox) -> None:
+    box, _, _ = make_toolbox({"ai.allow_sql": True})
+    with data.session(box.opener) as s:
+        sql = (
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)"
+            " SELECT printf('%.*c', 400, 'q') AS a, i FROM n"
+        )
+        names, rows, more = s.reader.user_query(sql, offset=0, limit=500, timeout_s=2)
+    assert names == ["a", "i"] and more
+    assert len(rows) <= data.USER_SQL_RESULT_CHARS // 400 + 1
 
 
 def test_ai_access_off_hides_tools_and_resources(make_toolbox: MakeToolbox) -> None:
