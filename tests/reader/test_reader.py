@@ -14,7 +14,7 @@ import pytest
 from tallyport.branding import identity
 from tallyport.contracts.services import Reader
 from tallyport.reader import NotAllowed, QueryTimeout, ReaderError, SqlReader, cli, open_reader
-from tallyport.storage.keys import KeyMissing
+from tallyport.secrets.dbkey import DatabaseKeyMissing
 from tallyport.testing import fixture_db
 from tallyport.testing.fakes import MemorySecretStore
 
@@ -124,7 +124,7 @@ def test_data_age_empty_and_missing_key(tmp_path: Path) -> None:
     r = open_reader(store(), path=path)
     assert r.data_as_of() is None
     r.close()
-    with pytest.raises(KeyMissing):
+    with pytest.raises(DatabaseKeyMissing):
         open_reader(MemorySecretStore(), path=path)
 
 
