@@ -10,17 +10,34 @@ from tallyport.backup.format import (
     WrongPassphrase,
 )
 from tallyport.backup.schedule import is_due, run_if_due
-from tallyport.backup.service import RestoreBusy, SqlBackupService
+from tallyport.backup.service import (
+    GLOSSARY_CLIENT_ID_MISMATCH,
+    GLOSSARY_NEWER_CONNECTIONS,
+    GLOSSARY_RESTORE_BUSY,
+    GLOSSARY_TOKEN_MISSING,
+    NewerConnections,
+    RestoreBusy,
+    SqlBackupService,
+    TokenMissing,
+    client_id_fingerprint,
+)
 
 __all__ = [
+    "GLOSSARY_CLIENT_ID_MISMATCH",
+    "GLOSSARY_NEWER_CONNECTIONS",
+    "GLOSSARY_RESTORE_BUSY",
+    "GLOSSARY_TOKEN_MISSING",
     "BackupCorrupt",
     "BackupError",
     "BackupTooNew",
     "KdfParams",
+    "NewerConnections",
     "PassphraseMissing",
     "RestoreBusy",
     "SqlBackupService",
+    "TokenMissing",
     "WrongPassphrase",
+    "client_id_fingerprint",
     "is_due",
     "run_if_due",
 ]

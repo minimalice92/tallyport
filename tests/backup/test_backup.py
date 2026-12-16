@@ -12,12 +12,16 @@ from pathlib import Path
 import pytest
 
 from tallyport.backup import (
+    GLOSSARY_CLIENT_ID_MISMATCH,
     BackupCorrupt,
     BackupTooNew,
+    NewerConnections,
     PassphraseMissing,
     RestoreBusy,
     SqlBackupService,
+    TokenMissing,
     WrongPassphrase,
+    client_id_fingerprint,
 )
 from tallyport.backup import format as fmt
 from tallyport.branding import identity
@@ -167,7 +171,9 @@ def test_restore_over_existing_database_keeps_it_aside(
 
     stored = read_key(store, IDENT)
     assert stored is not None and stored.current == key  # the stored key is kept
-    aside = list(db.parent.glob(db.name + fmt_before()))
+    aside = [
+        p for p in db.parent.glob(db.name + fmt_before()) if not p.name.endswith(("-wal", "-shm"))
+    ]
     assert len(aside) == 1
     assert counts(aside[0], key)["transactions"] == counts(db, key)["transactions"]
     restored = cipher.open_encrypted(db, key, read_only=True)
@@ -365,5 +371,186 @@ def test_restore_settles_an_interrupted_rotation(
     assert settled.current == (old if live_db else new)
     assert counts(target, settled.current)["items"] == 4
     if live_db:
-        aside = list(db.parent.glob(db.name + fmt_before()))
+        aside = [p for p in db.parent.glob(db.name + fmt_before()) if p.name.endswith("Z")]
         assert counts(aside[0], old)["items"] == 4
+
+
+# --- Review R4 findings --------------------------------------------------------------
+
+
+def test_missing_token_for_active_connection_writes_nothing(db: Path, tmp_path: Path) -> None:
+    store = make_store()
+    del store.values[IDENT.cred_item("item_tartan")]
+    with pytest.raises(TokenMissing) as err:
+        make_service(store, db).back_up(tmp_path / "b")
+    assert err.value.connections == ["Family login"]  # nickname before bank name
+    assert list((tmp_path / "b").iterdir()) == []
+
+
+def add_newer_connection(db: Path) -> None:
+    conn = cipher.open_encrypted(db, bytes.fromhex("7a" * 32))
+    row = conn.execute("SELECT * FROM items WHERE item_id = 'item_tartan'").fetchone()
+    cols = [d[0] for d in conn.execute("SELECT * FROM items LIMIT 0").description]
+    data = dict(zip(cols, row, strict=True))
+    data.update(item_id="item_newer", institution_name="Newer Bank")
+    conn.execute(
+        f"INSERT INTO items ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+        [data[c] for c in cols],
+    )
+    conn.close()
+
+
+def test_restore_refuses_to_drop_newer_connections(
+    service: SqlBackupService, store: MemorySecretStore, db: Path, tmp_path: Path
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    add_newer_connection(db)
+    store.values[IDENT.cred_item("item_newer")] = fake_token("item_newer")
+    before = dict(store.values)
+
+    with pytest.raises(NewerConnections) as err:
+        service.restore(info.path, FIXTURE_PASSPHRASE)
+    assert err.value.connections == ["Newer Bank"]
+    assert err.value.glossary_key == "backup.restore.newer_connections"
+    assert fake_token("item_newer") not in str(err.value)
+    assert store.values == before  # nothing changed
+    assert counts(db, bytes.fromhex("7a" * 32))["items"] == 5
+
+    service.restore(info.path, FIXTURE_PASSPHRASE, drop_newer_connections=True)
+    assert counts(db, bytes.fromhex("7a" * 32))["items"] == 4
+    assert store.values[IDENT.cred_item("item_newer")] == fake_token("item_newer")  # kept
+
+
+def test_busy_database_changes_nothing(
+    service: SqlBackupService, store: MemorySecretStore, db: Path, tmp_path: Path
+) -> None:
+    from tallyport.secrets import dbkey
+
+    info = service.back_up(tmp_path / "backups")
+    store.values[IDENT.cred_item("item_tartan")] = "live-token-changed-synthetic"
+    before = dict(store.values)
+    held = dbkey.open_database(db, store, IDENT)
+    held.execute("SELECT 1").fetchall()
+    try:
+        with pytest.raises(RestoreBusy):
+            service.restore(info.path, FIXTURE_PASSPHRASE)
+    finally:
+        held.close()
+    assert store.values == before
+
+
+def test_moved_aside_names_never_collide(
+    service: SqlBackupService, db: Path, tmp_path: Path
+) -> None:
+    info = service.back_up(tmp_path / "backups")
+    for _ in range(3):
+        service.restore(info.path, FIXTURE_PASSPHRASE)
+    mains = [
+        p for p in db.parent.glob(db.name + fmt_before()) if not p.name.endswith(("-wal", "-shm"))
+    ]
+    assert len(mains) == 3
+
+
+def test_client_id_mismatch_warns(db: Path, tmp_path: Path) -> None:
+    store = make_store()
+    store.values[IDENT.cred_client_id] = "client-one-synthetic"
+    info = make_service(store, db).back_up(tmp_path / "b")
+
+    same = MemorySecretStore({IDENT.cred_client_id: "client-one-synthetic"})
+    svc = make_service(same, tmp_path / "pc2" / "a.db")
+    svc.restore(info.path, FIXTURE_PASSPHRASE)
+    assert svc.last_warnings == []
+
+    other = MemorySecretStore({IDENT.cred_client_id: "client-two-synthetic"})
+    svc = make_service(other, tmp_path / "pc3" / "a.db")
+    svc.restore(info.path, FIXTURE_PASSPHRASE)
+    assert svc.last_warnings == [GLOSSARY_CLIENT_ID_MISMATCH]
+    assert client_id_fingerprint(" x ") == client_id_fingerprint("x")
+
+
+def test_stale_staging_folders_are_removed(service: SqlBackupService, tmp_path: Path) -> None:
+    import os
+    import time
+
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    stale, fresh, mine = folder / "bk-abcd1234", folder / "vf-zz_y9876", folder / "bk-photos"
+    for d in (stale, fresh, mine):
+        d.mkdir()
+    old = time.time() - 3 * 24 * 3600
+    os.utime(stale, (old, old))
+    os.utime(mine, (old, old))
+    service.back_up(folder)
+    assert not stale.exists()
+    assert fresh.exists() and mine.exists()
+
+
+def write_zip(path: Path, members: dict[str, bytes], method: int = zipfile.ZIP_STORED) -> None:
+    with zipfile.ZipFile(path, "w", method) as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+
+
+def test_crafted_files_never_stop_listing_or_pruning(
+    service: SqlBackupService, tmp_path: Path
+) -> None:
+    folder = tmp_path / "backups"
+    good = service.back_up(folder)
+    with zipfile.ZipFile(good.path) as z:
+        manifest = json.loads(z.read(fmt.MANIFEST))
+    bad_manifests = [
+        json.dumps({**manifest, "format_version": 1})
+        .replace('"format_version": 1', '"format_version": 1e999')
+        .encode(),
+        b"[" * 100_000 + b"]" * 100_000,
+        json.dumps({**manifest, "format_version": 0}).encode(),
+        json.dumps({**manifest, "item_count": True}).encode(),
+        json.dumps({**manifest, "schema_version": "1"}).encode(),
+        json.dumps([1, 2]).encode(),
+        b"\xff\xfe",
+    ]
+    stamp = dt.datetime(2020, 1, 1, tzinfo=dt.UTC)
+    for i, text in enumerate(bad_manifests):
+        write_zip(folder / fmt.backup_name(IDENT, stamp, i + 1), {fmt.MANIFEST: text})
+    write_zip(  # compressed bomb: tiny on disk, huge when read
+        folder / fmt.backup_name(IDENT, stamp, 50),
+        {fmt.MANIFEST: b" " * (8 << 20) + json.dumps(manifest).encode()},
+        zipfile.ZIP_DEFLATED,
+    )
+    assert service.list_backups(folder) == [good]
+    service.prune(folder, 1)
+    assert good.path.exists()
+
+
+def test_extra_or_compressed_members_are_refused(service: SqlBackupService, tmp_path: Path) -> None:
+    info = service.back_up(tmp_path / "backups")
+    with zipfile.ZipFile(info.path) as z:
+        members = {n: z.read(n) for n in z.namelist()}
+
+    extra = tmp_path / "extra.zip"
+    write_zip(extra, {**members, "../evil.txt": b"x"})
+    with pytest.raises(BackupCorrupt):
+        fmt.check_structure(extra, BACKUP_FORMAT_VERSION)
+
+    deflated = tmp_path / "deflated.zip"
+    write_zip(deflated, members, zipfile.ZIP_DEFLATED)
+    with pytest.raises(BackupCorrupt):
+        fmt.check_structure(deflated, BACKUP_FORMAT_VERSION)
+
+    missing = tmp_path / "missing.zip"
+    write_zip(missing, {k: v for k, v in members.items() if k != fmt.TOKENS})
+    with pytest.raises(BackupCorrupt):
+        fmt.check_structure(missing, BACKUP_FORMAT_VERSION)
+
+
+@pytest.mark.parametrize(
+    ("log2_n", "r", "p"), [(20, 8, 1), (18, 32, 1), (17, 8, 16), (18, 16, 1), (9, 8, 1)]
+)
+def test_kdf_bounds(log2_n: int, r: int, p: int) -> None:
+    with pytest.raises(BackupCorrupt):
+        fmt.KdfParams(log2_n=log2_n, r=r, p=p, salt=b"s" * 16).check()
+
+
+def test_kdf_bounds_accept_default_and_max() -> None:
+    fmt.KdfParams(salt=b"s" * 16).check()
+    fmt.KdfParams(log2_n=18, r=8, p=4, salt=b"s" * 16).check()  # exactly 256 MiB
