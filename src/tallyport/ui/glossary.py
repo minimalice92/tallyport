@@ -405,6 +405,41 @@ TEXT: Final[Mapping[str, str]] = {
     "replace.no_match": "No match",
     "replace.taken_twice": "{account} and {other} are matched to the same new account. "
     "Choose a different one for one of them.",
+    # --- Export to CSV (F10) ------------------------------------------------------------
+    "export.button": "Export to &CSV…",
+    "export.title": "Export to CSV",
+    "export.intro": "Save one view of your data as a CSV file that Excel or Google Sheets "
+    "can open. Amounts keep their currency; nothing is added up across currencies.",
+    "export.view": "&Data:",
+    "export.from": "&From:",
+    "export.to": "&To:",
+    "export.file": "&Save as:",
+    "export.range_hint": "Clear a date to export from the start or up to today. Views "
+    "without dates are exported whole.",
+    "export.run": "&Export",
+    "export.bad_range": "The From date is after the To date.",
+    "export.need_file": "Choose where to save the file.",
+    "export.no_data": "Your data can't be read right now. Wait for the sync to finish, "
+    "then try again.",
+    "export.failed": "The file could not be saved. Choose another folder or file name, "
+    "then try again.",
+    "export.done": "Saved {rows} rows of {view} to {path}.",
+    "view.unknown": "{name}",
+    "view.v_transactions": "Transactions",
+    "view.v_pending": "Pending transactions",
+    "view.v_transaction_changes": "Transaction changes",
+    "view.v_accounts": "Accounts",
+    "view.v_balances_latest": "Balances (latest)",
+    "view.v_balances_history": "Balance history",
+    "view.v_spending": "Spending",
+    "view.v_monthly_by_category": "Monthly totals by category",
+    "view.v_recurring": "Recurring charges",
+    "view.v_recurring_history": "Recurring charge history",
+    "view.v_card_due": "Card payments due",
+    "view.v_loans": "Loans",
+    "view.v_holdings_latest": "Investment holdings",
+    "view.v_status": "Bank connection status",
+    "view.v_resync_markers": "Resync markers",
     # --- Recovery screen (F31) ------------------------------------------------------------
     "recovery.title": "{app} can't open your data",
     "recovery.body": "The keys {app} keeps in Windows Credential Manager are missing or "

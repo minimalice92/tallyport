@@ -112,3 +112,23 @@ def test_match_and_about(wx_app: Any, services: Services) -> None:
     box.Show()
     pump(wx_app, 200)
     box.Destroy()
+
+
+def test_export_dialog(wx_app: Any, services: Services, fixture_conn: Any) -> None:
+    import dataclasses
+
+    from tallyport.export import CsvExporter
+    from tallyport.reader import SqlReader
+    from tallyport.ui.csvexport import Exporter
+    from tallyport.ui.wxui.export import ExportDialog
+
+    class Reader(SqlReader):
+        def close(self) -> None:
+            pass
+
+    s = dataclasses.replace(services, csv=Exporter(lambda: Reader(fixture_conn), CsvExporter))
+    dlg = ExportDialog(None, s)
+    dlg.Show()
+    pump(wx_app, 200)
+    assert dlg.choices and dlg._request().view == "v_transactions"
+    dlg.Destroy()
