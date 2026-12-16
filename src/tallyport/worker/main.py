@@ -75,6 +75,7 @@ from tallyport.worker.cancel import FileCancel
 from tallyport.worker.files import write_atomic
 from tallyport.worker.progress import ProgressFile
 from tallyport.worker.services import (
+    AccountNotPurgeableError,
     DatabaseInUseError,
     ImportFailedError,
     KeyRotationError,
@@ -85,6 +86,9 @@ from tallyport.worker.timings import StepTimings
 
 log = logging.getLogger(__name__)
 
+# Lane C's outcome when the access token is saved but the connection could not be
+# recorded in the database: the outcome carries the new item_id (R3).
+LINK_RECORD_FAILED: Final = "LINK_RECORD_FAILED"
 LOCK_WAIT_S: Final = 120.0  # connection commands wait this long for a running sync
 PROCESS_NAME: Final = "worker"
 # Lane B's log setup, named from this package so no app name is written here (rule 25).
@@ -113,6 +117,8 @@ class MessageKey:
     BUSY = "worker.busy"
     LINK_ABANDONED = "worker.link_abandoned"
     LINK_FAILED = "worker.link_failed"
+    LINK_RECORD_FAILED = "worker.link_record_failed"
+    ACCOUNT_PURGED = "worker.account_purged"
     BUDGET_EXHAUSTED = "worker.budget_exhausted"
     SECRETS_UNAVAILABLE = "worker.secrets_unavailable"
     SCHEMA_TOO_NEW = "worker.schema_too_new"
@@ -206,6 +212,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--ini", type=Path, required=True)
     s.add_argument("--db", type=Path, required=True)
     s.add_argument("--secure-delete", action="store_true")
+    cmd(Command.PURGE_ACCOUNT).add_argument("--account-key", required=True)
     cmd(Command.REGISTER_TASK)
     cmd(Command.UNREGISTER_TASK)
     s = cmd(Command.UNINSTALL_CLEANUP)
@@ -435,13 +442,15 @@ class Worker:
             self.s.finish_run(run_id, RunResult.FAILED.value, "internal error")
             raise
         if out.item_id is None:
-            failed = out.error_code is not None and classify(out.error_code) is not (
-                ErrorAction.LINK_ABANDONED
+            abandoned = out.error_code is None or (
+                classify(out.error_code) is ErrorAction.LINK_ABANDONED
             )
-            # Abandoned is the user's choice, not an error: recorded as cancelled.
+            # Abandoned is the user's choice, not an error: recorded as cancelled. Any
+            # other failure (e.g. LINK_NOT_SAVED, LINK_MAY_EXIST) may leave an Item at
+            # Plaid, so it is FAILED, never "no Item created".
             self.s.finish_run(
                 run_id,
-                (RunResult.FAILED if failed else RunResult.CANCELLED).value,
+                (RunResult.CANCELLED if abandoned else RunResult.FAILED).value,
                 out.error_code or out.exit_status,
             )
             banks = (
@@ -452,14 +461,39 @@ class Worker:
             log.info("link (%s) ended without a connection: %s", mode.value, out.error_code)
             return self._status(
                 command,
-                ExitCode.LINK_ABANDONED,
+                ExitCode.LINK_ABANDONED if abandoned else ExitCode.FAILED,
                 run_id=run_id,
                 item_id=item_id,
                 banks=banks,
-                message_key=MessageKey.LINK_FAILED if failed else MessageKey.LINK_ABANDONED,
+                message_key=MessageKey.LINK_ABANDONED if abandoned else MessageKey.LINK_FAILED,
             )
+        if out.error_code == LINK_RECORD_FAILED:
+            return self._record_link_again(command, mode, run_id, out)
         self.s.finish_run(run_id, RunResult.OK.value, None)
         log.info("link (%s) finished in run %s", mode.value, run_id)
+        return self._status(command, ExitCode.OK, run_id=run_id, item_id=out.item_id)
+
+    def _record_link_again(
+        self, command: Command, mode: LinkMode, run_id: int, out: LinkOutcome
+    ) -> Outcome:
+        """The connection exists and its key is saved, but its items row didn't commit.
+        Try recording the minimal row once more; never link again (rule 3)."""
+        assert out.item_id is not None
+        try:
+            self.s.record_linked_item(run_id, out.item_id)
+        except Exception:
+            log.exception("recording the new connection failed again")
+            self.s.finish_run(run_id, RunResult.FAILED.value, LINK_RECORD_FAILED)
+            return self._status(
+                command,
+                ExitCode.FAILED,
+                run_id=run_id,
+                item_id=out.item_id,
+                banks=[BankStatus(out.item_id, "", "error", LINK_RECORD_FAILED, out.request_id)],
+                message_key=MessageKey.LINK_RECORD_FAILED,
+            )
+        log.info("link (%s): connection recorded on the second try", mode.value)
+        self.s.finish_run(run_id, RunResult.OK.value, None)
         return self._status(command, ExitCode.OK, run_id=run_id, item_id=out.item_id)
 
     def link(self, args: argparse.Namespace) -> Outcome:
@@ -583,6 +617,26 @@ class Worker:
 
         return self._with_locks(Command.IMPORT_UPSTREAM, run)
 
+    def purge_account(self, args: argparse.Namespace) -> Outcome:
+        """Delete one excluded account's Plaid rows (contract v5), under the sync locks
+        so no sync writes that account meanwhile. The tray has already confirmed."""
+
+        def run() -> Outcome:
+            try:
+                counts = self.s.purge_account(args.account_key)
+            except AccountNotPurgeableError as ex:
+                raise UsageError(f"purge-account: {ex}") from None
+            # WorkerStatus has no field for the counts (contract v5): they go to the log.
+            log.info(
+                "purged an excluded account: %s",
+                ", ".join(f"{t}={n}" for t, n in sorted(counts.items())) or "nothing stored",
+            )
+            return self._status(
+                Command.PURGE_ACCOUNT, ExitCode.OK, message_key=MessageKey.ACCOUNT_PURGED
+            )
+
+        return self._with_locks(Command.PURGE_ACCOUNT, run)
+
     def dispatch(self, args: argparse.Namespace) -> Outcome:
         handlers: dict[str, Callable[[argparse.Namespace], Outcome]] = {
             Command.SYNC: self.sync,
@@ -597,6 +651,7 @@ class Worker:
             Command.ROTATE_KEY: self.rotate_key,
             Command.REBUILD: self.rebuild,
             Command.IMPORT_UPSTREAM: self.import_upstream,
+            Command.PURGE_ACCOUNT: self.purge_account,
         }
         return handlers[args.command](args)
 
