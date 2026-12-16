@@ -271,3 +271,22 @@ def test_restore_form(tmp_path: Path) -> None:
 
 def test_settings_cover_registry() -> None:
     assert set(BY_KEY) == {s.key for s in REGISTRY}
+
+
+def test_startup_setting_follows_run_entry() -> None:
+    s = MemorySettings({"startup.with_windows": True})
+    st = Startup()
+    st.on = False  # removed in Task Manager
+    o.sync_startup_setting(s, st)
+    assert s.get("startup.with_windows") is False
+    st.on = True  # the installer wrote it
+    o.sync_startup_setting(s, st)
+    assert s.get("startup.with_windows") is True
+    o.sync_startup_setting(s, None)  # running from source: nothing to follow
+
+    class Broken(Startup):
+        def enabled(self) -> bool:
+            raise OSError("registry")
+
+    o.sync_startup_setting(s, Broken())
+    assert s.get("startup.with_windows") is True

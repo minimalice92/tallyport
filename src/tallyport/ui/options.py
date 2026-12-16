@@ -202,6 +202,20 @@ def effects_of(keys: Mapping[str, Any] | Sequence[str]) -> set[Effect]:
     return out
 
 
+def sync_startup_setting(settings: SettingsStore, startup: StartupEntry | None) -> None:
+    """The Run entry is the truth for start with Windows: the installer writes it on a
+    fresh install and the user may remove it in Task Manager, so the setting follows it
+    at every start."""
+    if startup is None:
+        return
+    try:
+        on = startup.enabled()
+        if bool(settings.get("startup.with_windows")) != on:
+            settings.set("startup.with_windows", on)
+    except Exception:
+        log.exception("could not read the startup entry")
+
+
 def apply_effects(
     effects: set[Effect],
     settings: SettingsStore,
