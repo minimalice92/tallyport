@@ -228,3 +228,17 @@ def test_schema_from_a_newer_app_is_refused() -> None:
     )
     with pytest.raises(SchemaTooNew):
         mig.migrate(lambda: Path("unused"))
+
+
+def test_rotation_in_progress_is_not_a_wrong_key(tmp_path: Path) -> None:
+    from tallyport.storage.keys import KeyRotationInProgress
+
+    new, old = new_key().hex(), new_key().hex()
+    store = MemorySecretStore({IDENT.cred_db_key: f"rotating:{new}:{old}"})
+    with pytest.raises(KeyRotationInProgress) as ex:
+        load_key(store)
+    assert isinstance(ex.value, KeyMissing)
+    assert new not in str(ex.value) and old not in str(ex.value)
+    open_encrypted(tmp_path / "db", new_key()).close()
+    with pytest.raises(KeyMissing):
+        open_database(store, path=tmp_path / "db")
