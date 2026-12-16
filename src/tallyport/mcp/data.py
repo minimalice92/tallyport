@@ -12,6 +12,11 @@ Self-healing and Safety).
   doesn't know how to filter shows no rows at all while a group is hidden (fail
   closed). TEMP views live only in this connection's temp schema: the database
   file stays read-only and unchanged.
+- Where the AI writes the SQL (the `sql` tool), each shadow view also hides its
+  filter behind a `LIMIT -1` barrier, so no user expression ever runs on a hidden
+  row (an expression that fails on hidden rows would be an oracle). The fixed tools
+  bind every value and evaluate no expression of the AI's, so their shadow views
+  have no barrier and SQLite can use the indexes. User SQL refuses to run in such a session.
 - Opening problems become `NeedsAttention` with a plain message the AI can relay.
 """
 
@@ -163,10 +168,13 @@ def identifiers(sql: str) -> set[str]:
 class GuardedReader(SqlReader):
     """The reader's views-only authorizer, plus the hidden-group rules."""
 
-    def __init__(self, conn: Conn, hidden_groups: Sequence[str] = ()) -> None:
+    def __init__(
+        self, conn: Conn, hidden_groups: Sequence[str] = (), *, barrier: bool = True
+    ) -> None:
         super().__init__(conn, views_only=True)
         self.hidden_groups = tuple(hidden_groups)
         self._shadowed = False
+        self.barrier = barrier
         if self.hidden_groups:
             self._shadow_views()
 
@@ -178,13 +186,16 @@ class GuardedReader(SqlReader):
             cols = [d[0] for d in cur.description or ()]
             cur.close()
             where = shadow_filter(v, cols, self.hidden_groups)
-            # LIMIT -1 is a barrier: SQLite never pushes an outer WHERE into a subquery
-            # with a LIMIT, so a user's predicate only ever sees rows the filter kept.
-            # Without it, a predicate that raises an error on hidden rows is an oracle.
-            stmts.append(
-                f'CREATE TEMP VIEW "{v}" AS SELECT * FROM'  # noqa: S608
-                f' (SELECT * FROM main."{v}" WHERE {where} LIMIT -1)'
-            )
+            if self.barrier:
+                # LIMIT -1 is a barrier: SQLite never pushes an outer WHERE into a
+                # subquery with a LIMIT, so a user's predicate only ever sees rows the
+                # filter kept. Without it, a predicate that raises an error on hidden
+                # rows is an oracle.
+                body = f'SELECT * FROM (SELECT * FROM main."{v}" WHERE {where} LIMIT -1)'  # noqa: S608
+            else:
+                # Fixed tools only: the filter merges with their bound predicates.
+                body = f'SELECT * FROM main."{v}" WHERE {where}'  # noqa: S608
+            stmts.append(f'CREATE TEMP VIEW "{v}" AS {body}')
         # The file is opened mode=ro, so main can't change; query_only is lifted only
         # while the temp-schema views are made, then restored.
         self.conn.execute("PRAGMA temp_store = MEMORY")
@@ -215,6 +226,9 @@ class GuardedReader(SqlReader):
         self, sql: str, *, offset: int, limit: int, timeout_s: float
     ) -> tuple[list[str], list[list[Any]], bool]:
         """Run one user SELECT: (column names, rows, whether more rows follow)."""
+        if self._shadowed and not self.barrier:
+            # Fail closed: user SQL runs only in a session opened with the barrier.
+            raise NotAllowed("user SQL needs a session with the hidden-group barrier")
         self.check_user_sql(sql)
         self._view_names()
         self.conn.set_authorizer(self._authorize)
@@ -386,8 +400,11 @@ def limit_heap(conn: Conn) -> None:
 
 
 @contextmanager
-def session(opener: ReaderOpener, *, ident: Identity | None = None) -> Iterator[Session]:
-    """Open the data read-only for one request; always closes it."""
+def session(
+    opener: ReaderOpener, *, ident: Identity | None = None, barrier: bool = True
+) -> Iterator[Session]:
+    """Open the data read-only for one request; always closes it. `barrier=False` is
+    only for the fixed tools, which bind every value (see the module docstring)."""
     ident = ident or identity()
     base = open_base(opener, ident)
     try:
@@ -409,7 +426,9 @@ def session(opener: ReaderOpener, *, ident: Identity | None = None) -> Iterator[
             )
         if version < migrations.LATEST:
             raise _needs_app(ident)
-        reader = GuardedReader(base.conn, settings.hidden_groups if settings.enabled else ())
+        reader = GuardedReader(
+            base.conn, settings.hidden_groups if settings.enabled else (), barrier=barrier
+        )
         try:
             as_of = _parse_utc(
                 next(
