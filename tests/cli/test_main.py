@@ -17,7 +17,7 @@ import pytest
 
 from tallyport.branding import identity
 from tallyport.cli import main as cli
-from tallyport.mcp import protocol, stdio
+from tallyport.mcp import data, protocol, stdio
 from tallyport.mcp.server import build_server, reader_opener
 from tallyport.mcp.tools import Toolbox
 from tallyport.testing import fixture_db
@@ -57,6 +57,12 @@ SESSION = [
     b"   ",
     req(4, "ping"),
 ]
+
+
+@pytest.fixture(autouse=True)
+def no_heap_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In-process runs must not cap this test process's SQLite heap (it can't be lifted)."""
+    monkeypatch.setattr(data, "enable_heap_cap", lambda: None)
 
 
 def run_mcp(db: Path, tmp_path: Path, payload: bytes) -> tuple[list[dict[str, Any]], int]:
@@ -109,6 +115,33 @@ def test_oversized_line_is_refused_and_the_loop_continues() -> None:
     replies = [json.loads(x) for x in out.getvalue().splitlines()]
     assert replies[0]["error"]["code"] == protocol.INVALID_REQUEST
     assert replies[1] == {"jsonrpc": "2.0", "id": 9, "result": {}}
+
+
+def test_hostile_lines_never_end_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = build_server(reader_opener(MemorySecretStore()))
+    payload = (
+        b"[" * 200_000
+        + b"\n"
+        + b'{"jsonrpc":"2.0","id":1,"method":"\\ud800"}\n'
+        + b'{"jsonrpc":"2.0","id":"\\udfff","method":"ping"}\n'
+        + lines(req(2, "ping"))
+    )
+    out = io.BytesIO()
+    stdio.serve(server, io.BytesIO(payload), out)
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert replies[0]["error"]["code"] == protocol.PARSE_ERROR
+    assert replies[1]["error"]["code"] == protocol.METHOD_NOT_FOUND
+    assert replies[-1] == {"jsonrpc": "2.0", "id": 2, "result": {}}
+
+    def broken(text: str) -> str:
+        raise RuntimeError("s3cr3t")
+
+    monkeypatch.setattr(server, "handle_text", broken)
+    out = io.BytesIO()
+    stdio.serve(server, io.BytesIO(lines(req(3, "ping"), req(4, "ping"))), out)
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [r["error"]["code"] for r in replies] == [protocol.INTERNAL_ERROR] * 2
+    assert b"s3cr3t" not in out.getvalue()
 
 
 def test_missing_key_is_a_tool_message_not_a_crash(tmp_path: Path, db: Path) -> None:
@@ -227,3 +260,15 @@ def test_real_process_writes_only_protocol_to_stdout(db: Path, tmp_path: Path) -
     assert all(r["jsonrpc"] == "2.0" for r in replies)
     assert [r.get("id") for r in replies] == [1, 2, 3, None, None, 4]
     assert proc.stderr == b""
+
+
+def test_mcp_turns_the_heap_cap_on(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(data, "enable_heap_cap", lambda: calls.append(1))
+    run_mcp(db, tmp_path, lines(req(1, "ping")))
+    assert calls == [1]
+    out = io.StringIO()
+    cli.main(["views"], store=store(), db_path=db, local_appdata=str(tmp_path), out=out)
+    assert calls == [1]  # the reader commands don't

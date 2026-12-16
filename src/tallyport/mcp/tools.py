@@ -24,7 +24,7 @@ from typing import Any, Final
 from tallyport.branding import Identity, identity
 from tallyport.mcp import data
 from tallyport.mcp.data import NeedsAttention, ReaderOpener, Session
-from tallyport.mcp.protocol import ToolResult, UnknownResource, UnknownTool
+from tallyport.mcp.protocol import ToolResult, UnknownResource, UnknownTool, cap
 from tallyport.mcp.results import (
     MAX_ROWS,
     Text,
@@ -44,6 +44,8 @@ HISTORY_DEFAULT_DAYS: Final = 365
 HISTORY_MAX_POINTS: Final = 60
 _MAX_EXPONENT: Final = 8  # the largest minor-unit exponent money.py knows (crypto)
 _SCAN_ROWS: Final = 20000  # rows a tool reads at most before aggregating in Python
+MAX_ARG_CHARS: Final = 500
+MAX_SQL_CHARS: Final = 20000
 
 Clock = Callable[[], dt.datetime]
 
@@ -157,7 +159,7 @@ class Ctx:
         )
         keys = [str(r["account_key"]) for r in rows]
         if not keys:
-            raise ToolError(f"No account matches {account!r}. Call accounts for the names.")
+            raise ToolError(f"No account matches {echo(account)!r}. Call accounts for the names.")
         return keys
 
     def date_range(self, a: Mapping[str, Any], default_days: int) -> tuple[str, str]:
@@ -166,6 +168,11 @@ class Ctx:
         if start > to:
             raise ToolError("from must be on or before to.")
         return start.isoformat(), to.isoformat()
+
+
+def echo(value: str, limit: int = 64) -> str:
+    """A user value, short enough to quote back."""
+    return value[:limit] + ("…" if len(value) > limit else "")
 
 
 def like(text: str) -> str:
@@ -225,7 +232,7 @@ def money(minor: Any, exponent: Any) -> str:
 
 
 def filters(**items: Any) -> str:
-    return " ".join(f"{k}={v}" for k, v in items.items() if v not in (None, "", False))
+    return " ".join(f"{k}={echo(str(v))}" for k, v in items.items() if v not in (None, "", False))
 
 
 def account_filter(ctx: Ctx, w: Where, a: Mapping[str, Any], column: str = "account_key") -> None:
@@ -763,12 +770,12 @@ def describe_text(s: Session, name: str | None) -> str:
         return out.render()
     view, _, column = name.partition(".")
     if view not in views:
-        raise ToolError(f"No view named {view!r}. Call describe with no name to list them.")
+        raise ToolError(f"No view named {echo(view)!r}. Call describe with no name to list them.")
     entries = s.reader.describe(view)
     if column:
         entries = [e for e in entries if e["column_name"] == column]
         if not entries:
-            raise ToolError(f"{view} has no column {column!r}.")
+            raise ToolError(f"{view} has no column {echo(column)!r}.")
     out = Text(f"{name}: {entries[0]['description'] if not column else ''}".rstrip(": "))
     out.table(
         ("column", "type", "meaning", "unit", "sign", "example", "values"),
@@ -797,18 +804,15 @@ def t_sql(ctx: Ctx, a: dict[str, Any]) -> str:
     sql = str(a.get("query") or "").strip().rstrip(";").strip()
     if not sql:
         raise ToolError("query is required: one SELECT over the v_* views.")
-    ctx.s.reader.check_user_sql(sql)
     offset = decode_cursor(a)
     limit = row_limit(a)
-    wrapped = f"SELECT * FROM (\n{sql}\n) LIMIT ? OFFSET ?"  # noqa: S608 (authorizer-guarded)
-    rows = ctx.q(wrapped, [limit + 1, offset], max_rows=None)
-    more = len(rows) > limit
-    rows = rows[:limit]
+    names, rows, more = ctx.s.reader.user_query(
+        sql, offset=offset, limit=limit, timeout_s=data.QUERY_TIMEOUT_S
+    )
     out = Text(ctx.header("read-only SQL over the v_* views", BANK_NOTE))
-    names = list(rows[0]) if rows else []
     out.table(
         names,
-        [[r[n] for n in names] for r in rows],
+        rows,
         offset=offset,
         more=more,
         cursor_args=a,
@@ -929,7 +933,7 @@ def check_args(tool: Tool, raw: Mapping[str, Any]) -> dict[str, Any]:
     unknown = [k for k in raw if k not in known]
     if unknown:
         allowed = ", ".join(known) or "none"
-        raise ToolError(f"Unknown argument {unknown[0]!r}. {tool.name} takes: {allowed}.")
+        raise ToolError(f"Unknown argument {echo(unknown[0])!r}. {tool.name} takes: {allowed}.")
     out: dict[str, Any] = {}
     for name, value in raw.items():
         p = known[name]
@@ -953,6 +957,8 @@ def check_args(tool: Tool, raw: Mapping[str, Any]) -> dict[str, Any]:
             if isinstance(value, (dict, list)):
                 raise ToolError(f"{name} must be text.")
             value = str(value).strip()
+            if len(value) > (MAX_SQL_CHARS if p.name == "query" else MAX_ARG_CHARS):
+                raise ToolError(f"{name} is too long.")
             if p.enum and value.lower() in p.enum:
                 value = value.lower()
             elif p.enum:
@@ -985,15 +991,19 @@ class Toolbox:
     def catalog_uri(self) -> str:
         return f"{self.ident.app_id}://catalog"
 
-    def _sql_allowed(self) -> bool:
+    def _settings(self) -> data.AiSettings | None:
+        """The AI settings, or None when the data can't be opened right now."""
         try:
             with data.session(self.opener, ident=self.ident) as s:
-                return s.settings.enabled and s.settings.allow_sql
+                return s.settings
         except Exception:
-            return False
+            return None
 
     def tool_definitions(self) -> list[dict[str, Any]]:
-        sql = self._sql_allowed()
+        settings = self._settings()
+        if settings is not None and not settings.enabled:
+            return []  # AI access is off: offer nothing
+        sql = settings is not None and settings.allow_sql
         return [t.definition() for t in TOOLS if sql or not t.needs_sql]
 
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
@@ -1015,18 +1025,14 @@ class Toolbox:
             args = check_args(tool, arguments)
             with data.session(self.opener, ident=self.ident) as s:
                 if not s.settings.enabled:
-                    return ToolResult(
-                        f"AI access is turned off in {self.ident.display_name}. The user can "
-                        "turn it on in Options, AI access.",
-                        True,
-                    )
+                    return ToolResult(self._off_text(), True)
                 if tool.needs_sql and not s.settings.allow_sql:
                     return ToolResult(
                         "The sql tool is off. The user can turn on Allow SQL in Options, "
                         "AI access; until then use the other tools.",
                         True,
                     )
-                return ToolResult(tool.handler(Ctx(s, self.clock()), args))
+                return ToolResult(cap(tool.handler(Ctx(s, self.clock()), args)))
         except ToolError as ex:
             return ToolResult(str(ex), True)
         except NeedsAttention as ex:
@@ -1043,12 +1049,23 @@ class Toolbox:
             )
         except ReaderError as ex:
             text = str(ex)
+            if text.rstrip(": ") == "query failed" or "out of memory" in text:
+                return ToolResult(
+                    "The query needed too much memory. Return smaller values or fewer rows.",
+                    True,
+                )
             if "locked" in text or "busy" in text:
                 return ToolResult(data.busy_message(self.ident), True)
             if tool.needs_sql:
-                return ToolResult(f"{text}. Check the SQL against describe.", True)
+                return ToolResult(f"{echo(text, 300)}. Check the SQL against describe.", True)
             log.error("tool %s query failed", tool.name)
             return ToolResult("A query failed inside this tool; details are in the log.", True)
+
+    def _off_text(self) -> str:
+        return (
+            f"AI access is turned off in {self.ident.display_name}. The user can turn it on "
+            "in Options, AI access."
+        )
 
     # --- resources ------------------------------------------------------------------------
     def resource_list(self) -> list[dict[str, Any]]:
@@ -1062,6 +1079,8 @@ class Toolbox:
         ]
         try:
             with data.session(self.opener, ident=self.ident) as s:
+                if not s.settings.enabled:
+                    return []
                 views = s.reader.views()
         except Exception:
             return out
@@ -1076,6 +1095,8 @@ class Toolbox:
         name = uri[len(self.catalog_uri) + 1 :] or None
         try:
             with data.session(self.opener, ident=self.ident) as s:
+                if not s.settings.enabled:
+                    return "text/plain", self._off_text()
                 return "text/plain", describe_text(s, name)
         except ToolError:
             raise UnknownResource(uri) from None

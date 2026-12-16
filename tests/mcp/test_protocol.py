@@ -162,3 +162,35 @@ def test_internal_errors_are_contained() -> None:
 def test_no_instructions_key_when_none() -> None:
     res = rpc(Server(StubBackend(), name="t", version="0"), "initialize", {})["result"]
     assert "instructions" not in res
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["[" * 200_000, '{"a":' * 200_000, '{"jsonrpc":"2.0","id":1,"method":"\\ud800"}'],
+)
+def test_hostile_input_never_raises(server: Server, text: str) -> None:
+    out = server.handle_text(text)
+    assert out is not None
+    out.encode("ascii")  # always encodable, even with a lone surrogate echoed
+    assert "error" in json.loads(out)
+
+
+def test_echoed_values_and_results_are_capped() -> None:
+    class Big(StubBackend):
+        def call_tool(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
+            if name == "big":
+                return ToolResult("x" * 200_000)
+            return super().call_tool(name, arguments)
+
+    server = Server(Big(), name="t", version="0")
+    res = rpc(server, "tools/call", {"name": "big"})["result"]["content"][0]["text"]
+    assert len(res) <= protocol.MAX_RESULT_CHARS
+    for method, params in (
+        ("tools/call", {"name": "n" * 200_000}),
+        ("resources/read", {"uri": "u" * 200_000}),
+        ("m" * 200_000, {}),
+    ):
+        out = server.handle_text(
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+        )
+        assert out is not None and len(out) < 300
