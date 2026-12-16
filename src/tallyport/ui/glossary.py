@@ -348,6 +348,19 @@ TEXT: Final[Mapping[str, str]] = {
     "restore.need_passphrase": "Enter the backup's passphrase.",
     "restore.failed": "The backup could not be restored. Check the passphrase and that the "
     "file is a {app} backup, then try again.",
+    "restore.anyway": "Restore &anyway",
+    "backup.error.token_missing": "A backup wasn't made because the sign-in for "
+    "{connections} can't be read. Open Connections and re-login to that bank, then back "
+    "up again.",
+    "backup.restore.newer_connections": "These bank connections were added after this "
+    "backup was made: {connections}. Restoring removes them from the app. Their sign-in "
+    "stays saved on this PC, but adding them back means linking again, which uses one of "
+    "your 10 bank connections. To keep them, cancel and restore a newer backup.",
+    "backup.restore.client_id_mismatch": "The Plaid keys on this PC are not the ones this "
+    "backup was made with, so its bank connections won't work. Enter the Plaid keys you "
+    "used before, in Options or the recovery screen.",
+    "backup.restore.busy": "The app's data is in use. Close other windows of the app, wait "
+    "for the sync to finish, then try again.",
     "restore.done": "Restored. Your bank connections are back.",
     # --- Notifications (never for a successful sync) ------------------------------------
     "notify.needs_action.title": "{bank} needs you",

@@ -10,8 +10,9 @@ the key service, or to the backup service for a restore.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from tallyport.contracts.platform import SecretUnavailable
 from tallyport.contracts.services import BackupInfo, BackupService
@@ -104,16 +105,52 @@ class RestoreForm:
         return out
 
     def restore(
-        self, backup: BackupService | None, keys: KeyService | None
-    ) -> tuple[BackupInfo | None, UserMessage | None]:
+        self,
+        backup: BackupService | None,
+        keys: KeyService | None,
+        *,
+        drop_newer_connections: bool = False,
+    ) -> RestoreOutcome:
         typed(keys, self.passphrase)
         if backup is None:
-            return None, UserMessage(t("backup.unavailable"), "", "NO_BACKUP")
+            return RestoreOutcome(message=UserMessage(t("backup.unavailable"), "", "NO_BACKUP"))
         if self.problems():
-            return None, UserMessage(self.problems()[0], "", is_error=False)
+            return RestoreOutcome(message=UserMessage(self.problems()[0], "", is_error=False))
         try:
-            info = backup.restore(Path(self.path), self.passphrase)
+            if drop_newer_connections:  # the user confirmed losing them (lane F)
+                restore: Any = backup.restore
+                info = restore(Path(self.path), self.passphrase, drop_newer_connections=True)
+            else:
+                info = backup.restore(Path(self.path), self.passphrase)
         except Exception as ex:  # wrong passphrase, corrupt file, newer format...
             log.error("restore failed: %s", type(ex).__name__)
-            return None, UserMessage(t("restore.failed"), "", f"RESTORE_{type(ex).__name__}")
-        return info, None
+            if getattr(ex, "glossary_key", None) == NEWER_CONNECTIONS:
+                names = ", ".join(getattr(ex, "connections", []))
+                return RestoreOutcome(confirm=t(NEWER_CONNECTIONS, connections=names))
+            return RestoreOutcome(message=backup_error(ex, "restore.failed", "RESTORE"))
+        warnings = [
+            UserMessage(t(str(key)), "", is_error=False)
+            for key in getattr(backup, "last_warnings", None) or []
+        ]
+        return RestoreOutcome(info=info, warnings=warnings)
+
+
+NEWER_CONNECTIONS = "backup.restore.newer_connections"
+
+
+@dataclass
+class RestoreOutcome:
+    info: BackupInfo | None = None
+    message: UserMessage | None = None  # failed: tell this
+    confirm: str | None = None  # ask this (Cancel default, Restore anyway), then retry
+    warnings: list[UserMessage] = field(default_factory=list)  # shown after success
+
+
+def backup_error(ex: BaseException, fallback_key: str, code: str) -> UserMessage:
+    """Words for a backup or restore failure. Lane F's errors name their glossary key
+    and, where it matters, the bank connections (names only, never a token)."""
+    key = getattr(ex, "glossary_key", None)
+    text = t(fallback_key)
+    if isinstance(key, str) and key:
+        text = t(key, connections=", ".join(getattr(ex, "connections", [])))
+    return UserMessage(text, "", f"{code}_{type(ex).__name__}")
