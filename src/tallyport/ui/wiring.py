@@ -159,10 +159,7 @@ def build_services(
     )
     keys_mod = optional("keys")
     scrub = optional("scrubber")
-    backup_mod = optional("backup")
-    backup = None
-    if backup_mod is not None and hasattr(backup_mod, "default_service"):
-        backup = backup_mod.default_service(identity, local_appdata)
+    backup = backup_service(store, identity, local_appdata)
     worker = WorkerClient(identity, work_dir=identity.data_dir(local_appdata) / "run")
     startup = RunKeyStartup(identity) if getattr(sys, "frozen", False) else None
     settings = module("settings").DbSettingsStore(conn)
@@ -201,10 +198,21 @@ def recovery_kit(
         kit.keys = KeysAdapter(keys_mod, store, identity) if keys_mod else None
     except Exception:
         log.exception("Credential Manager unavailable for recovery")
-    backup_mod = optional("backup")
-    if backup_mod is not None and hasattr(backup_mod, "default_service"):
-        try:
-            kit.backup = backup_mod.default_service(identity, local_appdata)
-        except Exception:
-            log.exception("backup service unavailable for recovery")
+        return kit
+    try:
+        kit.backup = backup_service(store, identity, local_appdata)
+    except Exception:
+        log.exception("backup service unavailable for recovery")
     return kit
+
+
+def backup_service(
+    store: Any, identity: Identity, local_appdata: str | None = None
+) -> Any:  # pragma: no cover (real database and Credential Manager)
+    """Lane F's SqlBackupService over the app's database, or None if not built in."""
+    backup_mod = optional("backup")
+    if backup_mod is None or not hasattr(backup_mod, "SqlBackupService"):
+        return None
+    return backup_mod.SqlBackupService(
+        store, ident=identity, db_path=identity.database_path(local_appdata)
+    )

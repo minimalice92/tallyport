@@ -137,6 +137,12 @@ class TrayApp:  # pragma: no cover (needs a display; gui marker and hands-on che
         show_message(parent, msg)
 
     def quit(self) -> None:
+        self.shutdown()
+        self.app.ExitMainLoop()
+
+    def shutdown(self) -> None:
+        """Close the tray, the window and the database, keeping the process (restore
+        needs the database closed, then a new TrayApp starts on the restored data)."""
         self.timer.Stop()
         self.tray.RemoveIcon()
         self.tray.Destroy()
@@ -145,7 +151,6 @@ class TrayApp:  # pragma: no cover (needs a display; gui marker and hands-on che
             self.services.close()
         except Exception:
             log.exception("closing services failed")
-        self.app.ExitMainLoop()
 
 
 def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover (whole process)
@@ -163,6 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover (whole p
 
     wx_app: Any = WX(wx).App(False)
     wx_app.SetAppDisplayName(ident.display_name)
+    wx_app.SetExitOnFrameDelete(False)  # a tray app: Exit in the menu ends it
     instance = SingleInstance(ident)
     if instance.another_running():
         log.info("another tray is running; exiting")
@@ -172,7 +178,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover (whole p
     services = pages.start_services(ident)
     if services is None:
         return 1
-    tray_app = TrayApp(wx_app, services, open_tab=args.tab)
+    wx_app.tray_app = TrayApp(wx_app, services, open_tab=args.tab)
     wx_app.MainLoop()
-    del tray_app, instance
+    del instance
     return 0
