@@ -22,7 +22,7 @@ from tallyport.ui.glossary import t
 from tallyport.ui.options import OptionsModel
 from tallyport.ui.secretforms import backup_error
 from tallyport.ui.wxui.dialogs import confirm, show_message
-from tallyport.ui.wxui.secrets import PassphraseDialog, PlaidKeysDialog, RestoreDialog, run_dialog
+from tallyport.ui.wxui.secrets import PassphraseDialog, PlaidKeysDialog, run_dialog
 
 log = logging.getLogger(__name__)
 WX: Any = wx
@@ -287,10 +287,11 @@ class OptionsPage(wx.ScrolledWindow):  # pragma: no cover (needs a display)
         show_message(self, UserMessage(t("backup.done", path=str(info.path)), "", is_error=False))
 
     def _restore_backup(self, _e: Any) -> None:
-        dlg = RestoreDialog(self, self.c.s, str(self.c.s.settings.get("backup.folder") or ""))
-        if run_dialog(dlg):
-            show_message(self, UserMessage(t("restore.done"), "", is_error=False))
-            self.c.leave_recovery()
+        if self.c.busy():
+            show_message(self, UserMessage(t("backup.restore.busy"), "", is_error=False))
+            return
+        if self.c.on_restore is not None and confirm(self, t("restore.restart")):
+            self.c.on_restore()  # closes the data, restores, starts again
 
     def _passphrase(self, _e: Any) -> None:
         run_dialog(PassphraseDialog(self, self.c.s))

@@ -10,14 +10,17 @@ click, one Link session, at most one new bank connection (rule 3).
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
+from pathlib import Path
+from typing import Any
 
 from tallyport.contracts.provider import Limits
 from tallyport.contracts.storage import UserDataStore
-from tallyport.contracts.worker import Command, ExitCode, Trigger
+from tallyport.contracts.worker import AccountMatch, Command, ExitCode, Trigger
 from tallyport.ui.data import AccountRow, BankRow, StatusSnapshot
 from tallyport.ui.glossary import t
 from tallyport.ui.services import GroupEditor
@@ -51,9 +54,12 @@ class BankNode:
     actions: frozenset[BankAction]
 
 
+def mask_label(name: str, mask: str | None) -> str:
+    return f"{name} ••{mask}" if mask else name
+
+
 def account_label(a: AccountRow) -> str:
-    mask = f" ••{a.mask}" if a.mask else ""
-    return f"{a.nickname}{mask}"
+    return mask_label(a.nickname, a.mask)
 
 
 def account_detail(a: AccountRow) -> str:
@@ -295,3 +301,137 @@ class LinkFlow:
         if self.pending_item is not None:
             item, self.pending_item = self.pending_item, None
             self._open_assign(item)
+
+
+# --- Replace a connection (F38) --------------------------------------------------------------
+def replace_args(old_item: str) -> list[str]:
+    return [Command.REPLACE.value, "--old-item", old_item]
+
+
+def replace_apply_args(old_item: str, new_item: str, matches_file: Path) -> list[str]:
+    return [
+        Command.REPLACE_APPLY.value,
+        "--old-item",
+        old_item,
+        "--new-item",
+        new_item,
+        "--matches-file",
+        str(matches_file),
+    ]
+
+
+@dataclass
+class MatchRow:
+    old_account_key: str
+    old_label: str
+    new_account_id: str | None  # None: no match (history stays on the old connection)
+    score: int = 0
+
+
+@dataclass
+class ReplaceModel:
+    """The match-confirm dialog: each old account keeps its history by taking over a
+    new account (its account_key moves), or is left on the archived old connection."""
+
+    old_item: str
+    new_item: str
+    rows: list[MatchRow]
+    choices: list[tuple[str, str]]  # (new_account_id, label) offered in every row
+
+    @classmethod
+    def build(
+        cls,
+        old_item: str,
+        new_item: str,
+        old_accounts: Sequence[AccountRow],
+        matches: Sequence[AccountMatch],
+    ) -> ReplaceModel:
+        by_key = {m.old_account_key: m for m in matches}
+        choices: dict[str, str] = {}
+        for m in matches:
+            if m.new_account_id and m.new_account_id not in choices:
+                choices[m.new_account_id] = mask_label(m.new_name or "", m.new_mask)
+        rows = []
+        for a in old_accounts:
+            found = by_key.get(a.account_key)
+            rows.append(
+                MatchRow(
+                    a.account_key,
+                    account_label(a),
+                    found.new_account_id if found else None,
+                    found.score if found else 0,
+                )
+            )
+        return cls(old_item, new_item, rows, list(choices.items()))
+
+    def choice_labels(self) -> list[str]:
+        return [t("replace.no_match"), *(label for _id, label in self.choices)]
+
+    def selection(self, row: MatchRow) -> int:
+        ids = [cid for cid, _l in self.choices]
+        return ids.index(row.new_account_id) + 1 if row.new_account_id in ids else 0
+
+    def choose(self, index: int, selection: int) -> None:
+        self.rows[index].new_account_id = (
+            self.choices[selection - 1][0] if 0 < selection <= len(self.choices) else None
+        )
+
+    def problems(self) -> list[str]:
+        taken: dict[str, str] = {}
+        out = []
+        for r in self.rows:
+            if r.new_account_id is None:
+                continue
+            if r.new_account_id in taken:
+                out.append(
+                    t("replace.taken_twice", account=r.old_label, other=taken[r.new_account_id])
+                )
+            taken[r.new_account_id] = r.old_label
+        return out
+
+    def matches(self) -> list[AccountMatch]:
+        return [AccountMatch(r.old_account_key, r.new_account_id, score=r.score) for r in self.rows]
+
+    def write(self, path: Path) -> Path:
+        """The matches file for replace-apply: names and IDs only, deleted after use."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"matches": [asdict(m) for m in self.matches()]}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+
+class ReplaceFlow:
+    """Replace a connection: link again at the same bank (worker `replace`, which uses
+    one connection and exchanges the token at once), confirm the account matches, then
+    `replace-apply`. The new connection exists after phase 1, so the dialog has no
+    Cancel: leaving every row on "no match" keeps all history on the old one."""
+
+    def __init__(
+        self,
+        controller: Any,
+        open_matches: Callable[[ReplaceModel], None],
+    ) -> None:
+        self.c = controller
+        self._open = open_matches
+        self.old_accounts: list[AccountRow] = []
+
+    def begin(self, old_item: str) -> bool:
+        try:
+            self.old_accounts = self.c.s.data.accounts(old_item)
+        except Exception:
+            log.exception("could not read the old accounts")
+            self.old_accounts = []
+        return bool(self.c.run_command(replace_args(old_item), lambda r: self._linked(old_item, r)))
+
+    def _linked(self, old_item: str, result: Any) -> None:
+        status = getattr(result, "status", None)
+        new_item = getattr(status, "item_id", None) if status is not None else None
+        if getattr(result, "exit_code", None) != ExitCode.OK or not new_item:
+            return
+        matches = list(getattr(status, "account_matches", []) or [])
+        self._open(ReplaceModel.build(old_item, new_item, self.old_accounts, matches))
+
+    def apply(self, m: ReplaceModel, on_done: Callable[[Any], None] | None = None) -> bool:
+        path = m.write(self.c.s.worker.new_file("matches"))
+        args = replace_apply_args(m.old_item, m.new_item, path)
+        return bool(self.c.run_command(args, on_done, extra_files=[path]))

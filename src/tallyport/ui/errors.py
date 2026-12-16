@@ -52,8 +52,24 @@ class UserMessage:
         return f"{self.text}\n\n{t('error.what_to_do', action=self.action)}"
 
 
+# Link outcomes (lane C's link session): the bank connection may exist, so the text
+# says not to link again; it carries its own advice (Copy details, Connections).
+_LINK_OUTCOMES = {
+    "LINK_NOT_SAVED": "error.link_not_saved",
+    "LINK_MAY_EXIST": "error.link_may_exist",
+    "LINK_RECORD_FAILED": "error.link_record_failed",
+}
+
+
 def bank_error(error_code: str, bank: str, request_id: str | None = None) -> UserMessage:
     """The message for a Plaid error_code at one bank (plan: errors table)."""
+    if error_code in _LINK_OUTCOMES:
+        return UserMessage(
+            text=t(_LINK_OUTCOMES[error_code], bank=bank),
+            action="",
+            error_code=error_code,
+            request_id=request_id,
+        )
     if error_code in _SPECIFIC:
         key = f"error.{error_code}"
     elif classify(error_code) is ErrorAction.TRANSIENT:
@@ -89,13 +105,18 @@ def job_message(result: JobResult, bank_names: dict[str, str] | None = None) -> 
     to say (success: the UI shows the result in place, never a notification)."""
     names = bank_names or {}
     code = result.code
+    status = result.status
+    failing = [b for b in (status.banks if status else []) if b.error_code]
+    for b in failing:  # "don't link again" outranks the worker's general message
+        if b.error_code in _LINK_OUTCOMES:
+            return bank_error(
+                str(b.error_code), names.get(b.item_id) or b.institution_name, b.request_id
+            )
     if code in (ExitCode.OK, ExitCode.CANCELLED):
         return None
     key = result.message_key if result.message_key and has(result.message_key) else None
     if key is None and code is not None:
         key = _EXIT_KEYS.get(code)
-    status = result.status
-    failing = [b for b in (status.banks if status else []) if b.error_code]
     if key is None and failing:
         b = failing[0]
         return bank_error(
