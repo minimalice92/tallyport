@@ -48,7 +48,7 @@ _SCAN_ROWS: Final = 20000  # rows a tool reads at most before aggregating in Pyt
 Clock = Callable[[], dt.datetime]
 
 
-def _utc_now() -> dt.datetime:
+def utc_now() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
 
 
@@ -974,7 +974,7 @@ class Toolbox:
         self,
         opener: ReaderOpener,
         *,
-        clock: Clock = _utc_now,
+        clock: Clock = utc_now,
         ident: Identity | None = None,
     ) -> None:
         self.opener = opener
