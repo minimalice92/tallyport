@@ -12,3 +12,5 @@ Open:
 - `v_status.connections_used` counts connections with `plaid_env = 'production'`. The limit shown next to it comes from the provider (`Limits`); if a Hosted provider ever counts connections differently, add a provider-reported count beside this column (additive).
 
 R1 re-check (N1 to N4): all fixed in the contracts change (tray write path for `connection_settings` and `resync_markers`, cutover markers, Link poll error codes, `shared` owner value, out-of-range amounts).
+
+- **Re-adopt a connection after restore (from R4).** Restoring an older backup can drop connections linked after it; their tokens stay in Credential Manager, but nothing can add them back without linking again (one more Item). A worker command could re-create the items row from a kept token through /item/get. Needs a contract change and a UI entry.
