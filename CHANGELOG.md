@@ -20,6 +20,7 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 - **Export:** CSV export of any view with a date range, with exact amounts and spreadsheet formula guarding.
 - **Review R4:** no critical findings. Four important ones were fixed: scrypt parameter bounds, crafted or damaged backup files, backups missing a token, and restore dropping newer connections. The minor findings are fixed too.
 - **Contracts v4:** the installer's worker commands.
+- **Migration 2:** catalog examples now agree with each money column's sign convention (`v_spending`, `v_monthly_by_category`, `v_balances_latest`). Catalog text only; no view columns change.
 - **Build tools:** cyclonedx-bom added, build-only and owner-approved, for the release SBOM.
 
 ### M4 Worker (merged; owner acceptance at the integration gate)
