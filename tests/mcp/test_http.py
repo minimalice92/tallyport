@@ -247,3 +247,74 @@ def test_supervisor_thread(master_db: Path) -> None:
     finally:
         sup.stop()
     assert not h.running
+
+
+def test_connection_limit_and_deadline(master_db: Path) -> None:
+    store = fixture_store()
+    h = mcp_http.HttpHost(
+        build_server(reader_opener(store, path=master_db)),
+        store,
+        port=0,
+        max_connections=2,
+        request_deadline_s=0.5,
+    )
+    h.start()
+    idle = [socket.create_connection(("127.0.0.1", h.port or 0), timeout=5) for _ in range(2)]
+    try:
+        time.sleep(0.1)
+        extra = socket.create_connection(("127.0.0.1", h.port or 0), timeout=5)
+        assert extra.recv(64).startswith(b"HTTP/1.1 503")  # refused at once, not queued
+        extra.close()
+        # A client trickling bytes is cut off at the deadline, freeing its slot.
+        idle[0].sendall(b"POST /mcp HTTP/1.1\r\n")
+        time.sleep(0.8)
+        assert idle[0].recv(64) == b""
+        assert call(h, req(1, "ping"))[0] == 200
+    finally:
+        for s in idle:
+            s.close()
+        h.stop()
+
+
+def test_many_half_open_requests_hold_few_threads(master_db: Path) -> None:
+    import threading
+
+    store = fixture_store()
+    h = mcp_http.HttpHost(build_server(reader_opener(store, path=master_db)), store, port=0)
+    h.start()
+    before = threading.active_count()
+    socks = [socket.create_connection(("127.0.0.1", h.port or 0), timeout=5) for _ in range(60)]
+    try:
+        time.sleep(0.3)
+        assert threading.active_count() - before <= 2 * mcp_http.MAX_CONNECTIONS + 2
+    finally:
+        for s in socks:
+            s.close()
+        h.stop()
+
+
+@pytest.mark.parametrize("length", ["١٢", "+5", "-1", "1e3", "9" * 12])
+def test_content_length_is_strict(host: mcp_http.HttpHost, length: str) -> None:
+    sock = socket.create_connection(("127.0.0.1", host.port or 0), timeout=10)
+    sock.sendall(
+        b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+        + f"Authorization: Bearer {host.token()}\r\n".encode()
+        + f"Content-Length: {length}\r\n\r\n".encode()
+    )
+    assert sock.recv(64).startswith((b"HTTP/1.1 411", b"HTTP/1.1 400"))
+    sock.close()
+
+
+def test_token_store_failure_is_503(master_db: Path) -> None:
+    store = fixture_store()
+    h = mcp_http.HttpHost(build_server(reader_opener(store, path=master_db)), store, port=0)
+    h.start()
+    token = h.token()
+    try:
+        with h._lock:
+            h._token = ""
+        store.unavailable = True
+        assert call(h, req(1, "ping"), token=token)[0] == 503
+    finally:
+        store.unavailable = False
+        h.stop()
