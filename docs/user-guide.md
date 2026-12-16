@@ -44,7 +44,7 @@ Plaid's free Trial allows **10 bank connections, for good**. Removing one does n
 1. In **Connections**, choose **Add bank**.
 2. Your browser opens Plaid's page. Plaid may first ask for your phone number and a code; that is Plaid's own step.
 3. Search for your bank and sign in. On the bank's sharing screen, **select every account you want to track**, including closed cards that still carry a balance.
-4. Back in Tallyport, give each account a name and a group (for example Personal or Family), and untick any account you don't want stored. Unticked accounts are never saved.
+4. Back in Tallyport, the accounts window opens before anything is synced. Give each account a name and a group (for example Personal or Family), and untick any account you don't want stored. Unticked accounts are never saved. The first sync starts once you confirm.
 
 If you close Plaid's page before finishing, nothing is connected and no connection is used.
 
@@ -55,7 +55,7 @@ Select a bank in **Connections**, then:
 - **Re-login:** when the bank asks you to sign in again.
 - **Add or remove accounts:** you opened a new account at that bank, or want to stop sharing one. This uses no new connection.
 - **Rename** or **Change group:** for a bank or an account. Names and groups show everywhere your data is read.
-- **Include** or **Exclude:** start or stop tracking an account.
+- **Include** or **Exclude:** start or stop tracking an account. Excluding keeps the history already synced. Tallyport can also delete an excluded account's history for good; it asks you to confirm first, and deleted history can't be brought back (except by restoring an earlier backup).
 - **Replace:** only when a bank forces a completely fresh link. You connect the bank again, confirm which new account matches each old one, and each account keeps one continuous history with its name and group. A replacement uses one of your 10 connections.
 - **Disconnect:** Plaid stops sharing the bank's data. You can keep the data already synced. This does not give back a connection.
 
