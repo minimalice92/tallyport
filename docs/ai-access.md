@@ -82,7 +82,8 @@ that supports tool use.
 ### Open WebUI
 
 Open WebUI connects by URL (Streamable HTTP), so it uses the HTTP server that the
-Tallyport tray app runs while it's open.
+Tallyport tray app runs while it's open (as a background `tallyport-cli.exe mcp-http`
+process, which the tray starts and stops).
 
 1. In Tallyport, Options → AI access: leave **HTTP server** on and click **Copy URL
    and token**.
@@ -93,8 +94,8 @@ Tallyport tray app runs while it's open.
 4. **Open WebUI in Docker:** inside a container `127.0.0.1` is the container itself.
    Tick **Allow other devices** in Tallyport, then use
    `http://host.docker.internal:47815/mcp`. The token is still required. Windows may
-   ask whether to allow Tallyport through the firewall: allow it on private networks
-   only.
+   ask whether to allow `tallyport-cli.exe` through the firewall: allow it on private
+   networks only.
 
 ### Any other MCP app
 
@@ -267,5 +268,6 @@ Offered only when **Allow SQL** is on (it is off by default).
 | "The sql tool is off" | Options → AI access → tick **Allow SQL**, or let the AI use the other tools. |
 | Open WebUI: 401 or "unauthorized" | The token is missing or old. Copy it again from Options (Regenerate token makes the old one stop working). |
 | Open WebUI: can't connect | The tray app must be running, with **HTTP server** on. If the port was taken, Tallyport moved to the next free one: copy the URL again from Options. |
+| Open WebUI: requests are refused (503) for a while | The HTTP server answers 16 requests at once and gives each up to 30 seconds, so any program on this PC can hold all 16 slots for 30 s at a time. On loopback this is accepted: the AI app's requests are refused until that program stops. Close what's flooding the port, or ask again shortly. |
 | Open WebUI in Docker can't connect | Tick **Allow other devices**, use `host.docker.internal` instead of `127.0.0.1`, and allow Tallyport through the Windows firewall on private networks. |
 | An account or group is missing from the answers | It may be hidden: Options → AI access → Groups the AI can see. Accounts you excluded from syncing aren't shown either. |
