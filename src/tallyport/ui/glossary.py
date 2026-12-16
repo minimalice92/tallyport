@@ -166,6 +166,15 @@ TEXT: Final[Mapping[str, str]] = {
     "linking again.",
     "worker.import_failed": "The plaid-sync files could not be imported. Check that you "
     "chose the right settings file and database, then try again.",
+    "worker.task_registered": "Scheduled syncing is set up.",
+    "worker.task_unregistered": "Scheduled syncing is turned off.",
+    "worker.task_failed": "Scheduled syncing could not be changed in Windows Task "
+    "Scheduler. Try again, or reinstall {app} if it keeps failing.",
+    "worker.uninstall_cleanup_done": "Your bank connections were disconnected and {app}'s "
+    "saved keys and scheduled task were removed.",
+    "worker.uninstall_cleanup_partial": "Some of {app}'s bank connections, saved keys or "
+    "its scheduled task could not be removed. Run the uninstaller again, or remove the "
+    "bank connections in the Plaid Dashboard.",
     "worker.imported_leftovers_not_deleted": "Your plaid-sync bank connections were imported, "
     "but these old files could not be deleted: {files}. They hold your bank keys in plain "
     "text: delete them yourself now.",
