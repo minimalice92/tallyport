@@ -181,7 +181,7 @@ class OptionsPage(wx.ScrolledWindow):  # pragma: no cover (needs a display)
         if (
             key == "ai.allow_other_devices"
             and value
-            and not confirm(self, t("ai.other_devices_warning"))
+            and not confirm(self, t("ai.other_devices_warning", cli=self.c.s.identity.exe_cli))
         ):
             ctrl.SetValue(False)
             return

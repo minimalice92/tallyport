@@ -73,21 +73,21 @@ def attach(app: Any) -> None:  # pragma: no cover (needs a display)
         wx.CallAfter(run_wizard, app, state_file)
 
 
-def attach_ai(app: Any) -> None:  # pragma: no cover (real server thread)
-    """Host lane I's HTTP server while the tray runs (ai.enabled and ai.http_enabled)."""
+def attach_ai(app: Any) -> None:  # pragma: no cover (real child process)
+    """Supervise lane I's HTTP server process (ai.enabled and ai.http_enabled)."""
     import wx
 
-    from tallyport.ui.aiaccess import AiHost, lane_i_factory
+    from tallyport.ui.aiaccess import AiHost, Tokens, lane_i_factory
 
     s, c = app.services, app.controller
     if s.secrets is None:
         return
-    try:
-        factory = lane_i_factory(s.secrets, s.identity)
-    except Exception:
-        log.exception("AI access is not available in this build")
-        return
-    c.ai = AiHost(s.settings, factory, on_port=lambda _p: wx.CallAfter(c.emit_status))
+    c.ai = AiHost(
+        s.settings,
+        lane_i_factory(s.identity),
+        Tokens(s.secrets, s.identity),
+        on_port=lambda _p: wx.CallAfter(c.emit_status),
+    )
     c.listeners.append(c.ai)
     c.ai.apply()
 

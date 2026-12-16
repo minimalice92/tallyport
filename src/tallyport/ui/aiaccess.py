@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""AI access (F35, M11): the tray hosts lane I's HTTP server and Options offers the
-set-up text for each AI app. The server itself reads ai.hidden_groups, ai.allow_sql
-and ai.enabled on every request; the tray only starts, stops or rebuilds the host
-when ai.enabled, ai.http_enabled, ai.http_port or ai.allow_other_devices change.
-The token lives in Credential Manager (lane I) and is shown masked until revealed."""
+"""AI access (F35, M11): the tray supervises lane I's HTTP server, which runs as its
+own process (`<app-id>-cli mcp-http`), and Options offers the set-up text for each
+AI app. The server reads ai.hidden_groups, ai.allow_sql and ai.enabled on every
+request; the tray only starts, restarts or stops the child when ai.enabled,
+ai.http_enabled, ai.http_port or ai.allow_other_devices change, or after a new
+token. The token lives in Credential Manager (lane I), shown masked until revealed.
+The tray never enables the MCP heap cap: it is process-wide."""
 
 from __future__ import annotations
 
@@ -90,81 +92,86 @@ def url_and_token(url: str | None, token: str) -> str:
     return open_webui_text(url, token)
 
 
-class Host(Protocol):
+class Child(Protocol):
+    """lane I's HttpChild: `<cli> mcp-http` in its own process (R8), supervised."""
+
     @property
     def url(self) -> str | None: ...
     @property
     def port(self) -> int | None: ...
-    def token(self) -> str: ...
-    def rotate_token(self) -> str: ...
-    def stop(self) -> None: ...
-
-
-class Supervisor(Protocol):
     def start(self) -> None: ...
+    def restart(self) -> None: ...
     def stop(self) -> None: ...
 
 
-HostFactory = Callable[[HostConfig, Callable[[int | None], None]], tuple[Any, Supervisor]]
+ChildFactory = Callable[[Callable[[int | None], None]], Child]
 
 
 class AiHost:
-    """Starts, stops and rebuilds the HTTP host to match the settings. A controller
-    listener: every status refresh (and every Options apply) re-checks the settings."""
+    """Starts, restarts and stops the HTTP child to match the settings. The server
+    runs in its own process, never in the tray (a SQLite heap cap there is process-wide
+    and would starve the tray's own writes). A controller listener: every status refresh
+    and every Options apply re-checks the settings. The child reads the port and
+    allow-other-devices itself, so a change of either means a restart."""
 
     def __init__(
         self,
         settings: SettingsStore,
-        factory: HostFactory,
+        factory: ChildFactory,
+        tokens: Tokens,
         on_port: Callable[[int | None], None] = lambda _p: None,
     ) -> None:
         self.settings = settings
         self.factory = factory
+        self.tokens = tokens
         self.on_port = on_port
         self.config: HostConfig | None = None
-        self.host: Any = None
-        self.supervisor: Supervisor | None = None
+        self.child: Child | None = None
         self.port: int | None = None
 
     def apply(self) -> None:
         want = wanted(self.settings)
-        if want == self.config and (want is None or self.host is not None):
-            return
-        self.stop()
         if want is None:
+            self.stop()
             return
-        try:
-            self.host, self.supervisor = self.factory(want, self._port_changed)
-            self.supervisor.start()
-            self.config = want
-        except Exception:
-            log.exception("could not start the AI access server")
-            self.host = self.supervisor = None
-            self.config = None
+        if self.child is None:
+            try:
+                self.child = self.factory(self._port_changed)
+                self.child.start()
+            except Exception:
+                log.exception("could not start the AI access server")
+                self.child = None
+                return
+        elif want != self.config:
+            self.child.restart()  # new port or network setting
+        self.config = want
 
     def _port_changed(self, port: int | None) -> None:
         self.port = port
         self.on_port(port)
 
     def stop(self) -> None:
-        if self.supervisor is not None:
+        child, self.child = self.child, None
+        self.config = None
+        if child is not None:
             try:
-                self.supervisor.stop()
+                child.stop()
             except Exception:
                 log.exception("could not stop the AI access server")
-        self.host = self.supervisor = None
-        self.config = None
         if self.port is not None:
             self._port_changed(None)
 
     def url(self) -> str | None:
-        return getattr(self.host, "url", None) if self.host is not None else None
+        return self.child.url if self.child is not None else None
 
     def token(self) -> str:
-        return str(self.host.token()) if self.host is not None else ""
+        return self.tokens.load()
 
     def rotate_token(self) -> str:
-        return str(self.host.rotate_token()) if self.host is not None else ""
+        token = self.tokens.rotate()
+        if self.child is not None:
+            self.child.restart()  # the child loads the token when it starts
+        return token
 
     # controller listener
     def status_changed(self) -> None:
@@ -177,21 +184,30 @@ class AiHost:
         pass
 
 
-def lane_i_factory(store: Any, identity: Identity, local_appdata: str | None = None) -> HostFactory:
-    """The real host: lane I's HttpHost and HttpSupervisor over a read-only reader."""
+class Tokens:
+    """The bearer token in Credential Manager, through lane I's helpers."""
 
-    def make(cfg: HostConfig, on_change: Callable[[int | None], None]) -> tuple[Any, Supervisor]:
-        from tallyport.mcp.http import HttpHost, HttpSupervisor
-        from tallyport.mcp.server import build_server, reader_opener
+    def __init__(self, store: Any, identity: Identity) -> None:
+        self.store = store
+        self.identity = identity
 
-        opener = reader_opener(store, path=identity.database_path(local_appdata), ident=identity)
-        host = HttpHost(
-            build_server(opener, ident=identity),
-            store,
-            port=cfg.port,
-            allow_other_devices=cfg.allow_other_devices,
-            ident=identity,
-        )
-        return host, HttpSupervisor(host, on_change=on_change)
+    def load(self) -> str:
+        from tallyport.mcp.http import load_or_create_token
+
+        return load_or_create_token(self.store, self.identity)
+
+    def rotate(self) -> str:
+        from tallyport.mcp.http import rotate_token
+
+        return rotate_token(self.store, self.identity)
+
+
+def lane_i_factory(identity: Identity, local_appdata: str | None = None) -> ChildFactory:
+    """The real child: lane I's HttpChild running `<app-id>-cli mcp-http`."""
+
+    def make(on_change: Callable[[int | None], None]) -> Child:
+        from tallyport.mcp.child import HttpChild
+
+        return HttpChild(ident=identity, local_appdata=local_appdata, on_change=on_change)
 
     return make
