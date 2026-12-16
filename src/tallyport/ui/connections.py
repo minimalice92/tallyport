@@ -263,23 +263,50 @@ def toggle_included(store: UserDataStore, account: AccountRow) -> AccountRow:
     return replace(account, included=not account.included)
 
 
+# --- deleting an excluded account's history (purge-account) ------------------------------
+def purge_args(account_key: str) -> list[str]:
+    return [Command.PURGE_ACCOUNT.value, "--account-key", account_key]
+
+
+def can_purge(account: AccountRow) -> bool:
+    """Only an excluded account's history can be deleted (the worker refuses others)."""
+    return not account.included
+
+
+def purge_confirmation(account: AccountRow) -> str:
+    return t("connections.purge_confirm", account=account_label(account))
+
+
+def newly_excluded(before: Sequence[AccountRow], after: Sequence[AccountRow]) -> list[AccountRow]:
+    """Accounts excluded by the last step (update-accounts de-selected them at the bank,
+    or the user excluded them in the dialog): the ones to offer a purge for."""
+    was_included = {a.account_key for a in before if a.included}
+    return [a for a in after if not a.included and a.account_key in was_included]
+
+
 # --- the add-a-bank flow ------------------------------------------------------------------
 class LinkFlow:
-    """Link (worker `link`), then the first sync, then the assign-accounts dialog.
+    """Link (worker `link` or `update-accounts`), then the assign-accounts dialog, then
+    the first sync (F12).
 
-    Accounts exist in the database only once the worker has fetched them, so the
-    dialog opens after the first sync of the new bank connection (trigger `link`)."""
+    The link records the connection's accounts but syncs no transactions. The dialog
+    opens from v_accounts straight away, with every sync held (the tray's own and,
+    through the sync mutex, scheduled ones), so an account excluded there is never
+    written. OK or Cancel, the sync starts after it closes."""
 
     def __init__(
         self,
         start: Callable[[list[str], Callable[[object], None]], bool],
         sync: Callable[[Trigger], bool],
         open_assign: Callable[[str], None],
+        hold: Callable[[], object] = lambda: None,
+        release: Callable[[], None] = lambda: None,
     ) -> None:
         self._start = start
         self._sync = sync
         self._open_assign = open_assign
-        self.pending_item: str | None = None
+        self._hold = hold
+        self._release = release
 
     def begin(self, command: Command = Command.LINK, extra: Sequence[str] = ()) -> bool:
         return self._start([command.value, *extra], self._linked)
@@ -290,17 +317,18 @@ class LinkFlow:
         item_id = getattr(status, "item_id", None) if status is not None else None
         if code != ExitCode.OK or not item_id:
             return
-        self.pending_item = item_id
-        log.info("new bank connection linked; starting its first sync")
-        if not self._sync(Trigger.LINK):
-            self._open_assign(item_id)
-            self.pending_item = None
+        self.after_link(item_id)
 
-    def sync_finished(self) -> None:
-        """Called when a sync ends; opens the dialog for a bank linked just before."""
-        if self.pending_item is not None:
-            item, self.pending_item = self.pending_item, None
-            self._open_assign(item)
+    def after_link(self, item_id: str) -> None:
+        self._hold()
+        try:
+            self._open_assign(item_id)
+        except Exception:
+            log.exception("assign-accounts dialog failed")
+        finally:
+            self._release()
+        log.info("accounts chosen; starting the first sync of the bank connection")
+        self._sync(Trigger.LINK)
 
 
 # --- Replace a connection (F38) --------------------------------------------------------------

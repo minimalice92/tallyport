@@ -70,6 +70,7 @@ class TrayController:
         self.recovery = False
         self.on_recovery: Callable[[], None] | None = None
         self.on_restore: Callable[[], None] | None = None  # restore with the data closed
+        self.holding = False  # syncs held while the assign-accounts dialog is open
         self.on_job_done: list[Callable[[JobResult], None]] = []
         self._last_status = float("-inf")
         self._last_tooltip = float("-inf")
@@ -161,8 +162,9 @@ class TrayController:
         return self.mono() - self._last_refresh >= REFRESH_COOLDOWN_S
 
     def sync_now(self, *, refresh: bool = False, trigger: Trigger = Trigger.MANUAL) -> bool:
-        """Start a sync. False if one is already running or the worker won't start."""
-        if self.syncing or self.s.worker.running(Command.SYNC.value):
+        """Start a sync. False if one is already running, syncs are held, or the
+        worker won't start."""
+        if self.holding or self.syncing or self.s.worker.running(Command.SYNC.value):
             return False
         if refresh:
             if not self.refresh_allowed():
@@ -213,6 +215,24 @@ class TrayController:
         self.recovery = False
         self.refresh_status()
         self._update_tray(force=True)
+
+    def hold_syncs(self) -> bool:
+        """Keep every sync off while the user chooses accounts after a link (F12):
+        the tray's own syncs are refused and the sync mutex is held, so a scheduled
+        or wake run skips. True if the mutex was taken."""
+        self.holding = True
+        try:
+            return bool(self.s.sync_mutex.acquire(0.0))
+        except OSError:
+            log.exception("could not hold the sync mutex")
+            return False
+
+    def release_syncs(self) -> None:
+        self.holding = False
+        try:
+            self.s.sync_mutex.release()
+        except OSError:
+            log.exception("could not release the sync mutex")
 
     def on_wake(self) -> None:
         """Resume from sleep (backup for the task's wake trigger, which Modern Standby

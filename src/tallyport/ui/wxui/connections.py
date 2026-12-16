@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -174,8 +175,15 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         super().__init__(parent)
         self.c = controller
         self.nodes: list[BankNode] = []
-        self.link = LinkFlow(self._start, self._sync, self.open_assign)
+        self.link = LinkFlow(
+            self._start,
+            self._sync,
+            self.open_assign,
+            controller.hold_syncs,
+            controller.release_syncs,
+        )
         self.replacing = model.ReplaceFlow(controller, self.open_matches)
+        self._before_link: dict[str, list[Any]] = {}
         controller.on_job_done.append(self._job_done)
         gap = self.FromDIP(6)
         self.tree = dv.TreeListCtrl(self, style=dv.TL_SINGLE)
@@ -194,6 +202,7 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
             ("rename_group", self._on_rename_group),
             ("include", self._on_include),
             ("replace", self._on_replace),
+            ("purge", self._on_purge),
             ("disconnect", self._on_disconnect),
         ):
             b = wx.Button(self, label=t(f"connections.{key}"))
@@ -256,6 +265,7 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         if acc is not None:
             key = "connections.exclude" if acc.account.included else "connections.include"
             self.buttons["include"].SetLabel(t(key))
+        self.buttons["purge"].Enable(acc is not None and model.can_purge(acc.account) and not busy)
         self.buttons["replace"].Enable(BankAction.REPLACE in acts and not busy)
         self.buttons["disconnect"].Enable(BankAction.DISCONNECT in acts)
 
@@ -267,8 +277,6 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         return self.c.sync_now(trigger=trigger)
 
     def _job_done(self, result: Any) -> None:
-        if result.command == Command.SYNC.value:
-            self.link.sync_finished()
         if self.IsShownOnScreen():
             self.refresh()
 
@@ -321,12 +329,11 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
             return
         item_id = bank.bank.connection_id
 
-        def done(result: Any) -> None:
-            if result.ok:
-                self.c.sync_now(trigger=Trigger.LINK)
-                self.link.pending_item = item_id
-
-        self.c.start_item_command(Command.UPDATE_ACCOUNTS, item_id, done)
+        try:  # update-accounts may de-select some at the bank: compare afterwards
+            self._before_link[item_id] = self.c.s.data.accounts(item_id)
+        except Exception:
+            log.exception("could not read accounts")
+        self.link.begin(Command.UPDATE_ACCOUNTS, ["--item", item_id])
 
     def _on_disconnect(self, _e: wx.CommandEvent) -> None:
         bank, _ = self._selected()
@@ -392,8 +399,51 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         if acc is not None:
             account = acc.account
             self._write(lambda: self._toggle(account))
+            if account.included:  # just excluded: its history can go too
+                self.offer_purge([dataclasses.replace(account, included=False)])
+
+    def _on_purge(self, _e: wx.CommandEvent) -> None:
+        _, acc = self._selected()
+        if acc is not None and model.can_purge(acc.account):
+            self.offer_purge([acc.account])
+
+    def offer_purge(self, accounts: list[Any]) -> None:
+        """One confirm per account, No by default: deleting history is permanent. The
+        confirmed ones run one after another (one worker command at a time)."""
+        keys = [
+            a.account_key
+            for a in accounts
+            if confirm(self, model.purge_confirmation(a), default_no=True)
+        ]
+        self._purge_next(keys)
+
+    def _purge_next(self, keys: list[str]) -> None:
+        if not keys:
+            return
+        key, rest = keys[0], keys[1:]
+
+        def done(result: Any) -> None:
+            if result.ok:
+                show_message(self, UserMessage(t("worker.account_purged"), "", is_error=False))
+                self._purge_next(rest)
+
+        self.c.run_command(model.purge_args(key), done)
 
     def open_assign(self, item_id: str) -> None:
+        before = self._before_link.pop(item_id, None)
+        self._assign(item_id)
+        if before is None:
+            return  # a new link: nothing stored yet, nothing to delete
+        try:
+            after = self.c.s.data.accounts(item_id)
+        except Exception:
+            log.exception("could not read accounts")
+            return
+        excluded = model.newly_excluded(before, after)
+        if excluded:
+            self.offer_purge(excluded)
+
+    def _assign(self, item_id: str) -> None:
         bank = self.c.status.bank(item_id)
         if bank is None:
             self.c.refresh_status()
