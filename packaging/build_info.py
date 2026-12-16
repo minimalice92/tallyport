@@ -32,6 +32,9 @@ DIST_DIR: Final = ROOT / "dist"
 ICON_APP: Final = ROOT / branding.ASSETS_ICONS / branding.ICON_APP
 # Files that ship beside the executables and on the installer's license page.
 LICENSE_FILES: Final = ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt")
+# Built-in Help renders these Markdown files (lane E), bundled at the same relative
+# path under the tray's bundle root. Lane G writes them; a build without one warns.
+TRAY_DOCS: Final = ("docs/user-guide.md",)
 # Declared by wxPython but unused; the M0 spike showed the app runs without it.
 EXCLUDES: Final = ("numpy", "tkinter", f"{PACKAGE}.testing")
 # Loaded with importlib (lane B's wincred, lane D's log set-up), so PyInstaller's

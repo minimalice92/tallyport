@@ -1029,9 +1029,9 @@ M11 AI access is part of 1.0 and runs in lane I alongside M1 to M8, so it does n
 
 **M6 Backup and export (S)**
 
-- [ ] Scheduled encrypted backup with folder and retention options, carrying encrypted access tokens
-- [ ] Restore flow, including to another PC with the backup passphrase
-- [ ] CSV export of any view with a date range
+- [x] Scheduled encrypted backup with folder and retention options, carrying encrypted access tokens
+- [x] Restore flow, including to another PC with the backup passphrase
+- [x] CSV export of any view with a date range
 
 **M11 AI access (M), part of 1.0, built in lane I**
 
