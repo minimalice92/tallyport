@@ -18,7 +18,7 @@ from tallyport.storage.migrations import m0001_initial
 @pytest.fixture
 def db() -> Any:
     conn = open_plain_for_tests()
-    assert migrations.apply_pending(conn, "0.0.0") == [1]
+    assert migrations.apply_pending(conn, "0.0.0") == [m.VERSION for m in migrations.MIGRATIONS]
     return conn
 
 
