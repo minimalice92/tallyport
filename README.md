@@ -51,7 +51,7 @@ The first-run wizard asks for four things:
 
 Adding a bank opens Plaid's page in your browser. Plaid may first ask for your phone number and a one-time code; that is Plaid's own step. Then search for your bank, sign in, and **select every account you want to track** on the bank's sharing screen. Back in Tallyport, give each account a name and a group (for example Personal or Family), and untick any account you don't want stored.
 
-The first sync starts right away. The tray icon turns green when it is done. Some banks take a few hours to deliver the full two years of history; the General tab says "History still loading" until then.
+Nothing is synced until you confirm this window; then the first sync starts. The tray icon turns green when it is done. Some banks take a few hours to deliver the full two years of history; the General tab says "History still loading" until then.
 
 To try Tallyport without spending a real connection, enter your **Sandbox** keys and connect a test bank with the username `user_good` and password `pass_good`.
 
