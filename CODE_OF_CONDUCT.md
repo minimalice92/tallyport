@@ -1,4 +1,6 @@
 
+<img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # Contributor Covenant Code of Conduct
 
 ## Our Pledge
