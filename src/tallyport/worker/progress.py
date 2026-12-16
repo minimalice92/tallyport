@@ -84,6 +84,7 @@ class _Bank:
     name: str
     step: str | None = None
     waiting: str | None = None
+    retry_in_s: int | None = None  # meaningful only while `waiting` is set
     shown: float = 0.0
     state: str = ProgressState.RUNNING
 
@@ -195,7 +196,8 @@ class ProgressFile:
 
     def waiting(self, item_id: str, reason_key: str, retry_in_s: int) -> None:
         with self._lock:
-            self._bank(item_id).waiting = reason_key
+            bank = self._bank(item_id)
+            bank.waiting, bank.retry_in_s = reason_key, max(0, int(retry_in_s))
             self._current = item_id
             self._write(force=True)
 
@@ -337,6 +339,7 @@ class ProgressFile:
                     connection_id=b.item_id,
                     bank=b.name,
                     step=b.waiting or b.step,
+                    retry_in_s=b.retry_in_s if b.waiting and not self._finished else None,
                     percent=round(b.shown, 1),
                     state=str(bstate),
                 )
