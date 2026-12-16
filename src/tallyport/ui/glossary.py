@@ -113,6 +113,11 @@ TEXT: Final[Mapping[str, str]] = {
     "connections.exclude": "&Exclude",
     "connections.replace": "Re&place…",
     "connections.disconnect": "&Disconnect…",
+    "connections.purge": "Delete &history…",
+    "connections.purge_confirm": "Delete this account's history? All stored transactions, "
+    "balances and holdings of {account} are deleted from your data. This is permanent: "
+    "only a backup made before now still holds them. The account stays in the list, "
+    "excluded.",
     "connections.no_group": "No group",
     "connections.closed": "closed at the bank",
     "connections.included": "included",
@@ -498,6 +503,7 @@ TEXT: Final[Mapping[str, str]] = {
     "linking again.",
     "worker.import_failed": "The plaid-sync files could not be imported. Check that you "
     "chose the right settings file and database, then try again.",
+    "worker.account_purged": "The account's history was deleted.",
     "worker.task_registered": "Scheduled syncing is set up.",
     "worker.task_unregistered": "Scheduled syncing is turned off.",
     "worker.task_failed": "Scheduled syncing could not be changed in Windows Task "
