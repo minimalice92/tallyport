@@ -1,4 +1,6 @@
-# <img src="assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> Security policy
+<p align="center"><img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">Security policy</h1>
 
 ## Reporting a vulnerability
 
