@@ -14,6 +14,7 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 - **Backups:** the scheduled backup runs after a sync when it is due.
 - **Remove:** removing a connection records the `/item/remove` request ID and archives the connection. Without "keep data" it purges the connection's accounts, and it deletes the connection's token.
 - **Tests:** an in-process end-to-end test of the real worker wiring (link, sync, remove, Replace, maintenance, uninstall). A live Sandbox test of the same wiring (`-m sandbox`).
+- **Review R5:** the tray and a worker opening an old database together no longer both migrate (migration lock plus a re-check under the write lock; the tray retries instead of crashing); Change database key works while the tray runs (it closes its connection and AI access for the job); a skipped sync never fails on a locked database; a failed Plaid call is recorded once, with its error code; a failure to exclude deselected accounts no longer fails an update-mode link; a line of credit is stored as loan type `other`, not `home_equity`.
 
 ### M6 Backup and export (merged; owner acceptance at the integration gate)
 

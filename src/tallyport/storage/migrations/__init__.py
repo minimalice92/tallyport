@@ -5,6 +5,10 @@ Each migration module defines VERSION, DESCRIPTION, statements() and SCHEMA (or
 CATALOG for later plain-SQL migrations). `apply_pending` runs each pending
 migration in its own transaction, together with its catalog rows and its
 schema_version row. Lane A's Migrator wraps it with the automatic backup.
+
+Two processes may open an old database at once (the tray and the logon worker):
+each migration re-reads the schema version after BEGIN IMMEDIATE, under the write
+lock, and skips itself if the other process has already applied it (review R5).
 """
 
 from __future__ import annotations
@@ -57,6 +61,10 @@ def apply_pending(conn: Any, app_version: str) -> list[int]:
             continue
         conn.execute("BEGIN IMMEDIATE")
         try:
+            current = current_version(conn)  # under the write lock: the truth
+            if current >= m.VERSION:  # another process applied it meanwhile
+                conn.execute("ROLLBACK")
+                continue
             for stmt in m.statements():
                 conn.execute(stmt)
             conn.executemany(
@@ -95,4 +103,5 @@ def apply_pending(conn: Any, app_version: str) -> list[int]:
             conn.execute("ROLLBACK")
             raise
         applied.append(m.VERSION)
+        current = m.VERSION
     return applied

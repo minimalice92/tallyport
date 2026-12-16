@@ -385,6 +385,29 @@ def test_update_accounts_excludes_deselected_accounts_instead_of_closing() -> No
     assert len(commit.batches[0].rows["accounts"]) == 14
 
 
+def test_update_accounts_succeeds_when_excluding_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """R5 (M4a): the Item and its accounts are recorded, so a failure to exclude the
+    deselected accounts is logged and the outcome stays a success (never a re-link)."""
+
+    def broken(item_id: str, ids: Any) -> None:
+        raise RuntimeError("database is locked")
+
+    fake = provider()
+    s, _, writer = session(
+        fake,
+        secrets=stored(),
+        open_accounts=lambda item_id: frozenset({"gone-1", KNOWN_ACCOUNT}),
+        on_deselected=broken,
+    )
+    with caplog.at_level("ERROR"):
+        out = s.run(LinkMode.UPDATE_ACCOUNTS, "item-1", browser(SUCCESS))
+    assert (out.item_id, out.error_code) == ("item-1", None)
+    assert len(writer.commits) == 1
+    assert "could not exclude 1 accounts" in caplog.text
+
+
 def test_update_mode_without_a_stored_token() -> None:
     fake = provider()
     s, _, _ = session(fake)

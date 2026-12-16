@@ -304,7 +304,7 @@ TEXT: Final[Mapping[str, str]] = {
     "advanced.open_data": "Open &data folder",
     "advanced.rotate_key": "Change database &key…",
     "advanced.rotate_key_confirm": "Change the key that encrypts your data? This takes a "
-    "moment. Make a new backup afterwards.",
+    "moment, and AI access pauses until it is done. Make a new backup afterwards.",
     "advanced.plaid_keys": "Plaid &keys…",
     "advanced.import": "Import from &plaid-sync…",
     "advanced.import_ini": "Choose your plaid-sync settings file (.ini)",

@@ -221,7 +221,11 @@ class DbSyncWriter:
                 " WHERE run_id = ? AND item_id = ?",
                 (None if action is None else error_code, request_id, run_id, item_id),
             )
-            if action is not None and (request_id is not None or endpoint is not None):
+            if (
+                action is not None
+                and (request_id is not None or endpoint is not None)
+                and not self._call_recorded(run_id, request_id)
+            ):  # the bank's evidence (commit_item) may already hold the failing call (R5)
                 self.conn.execute(
                     "INSERT INTO plaid_calls (run_id, item_id, endpoint, request_id, error_code,"
                     " http_status, duration_ms, called_at, plaid_api_version)"
@@ -717,9 +721,18 @@ class DbSyncWriter:
         self.conn.executemany(
             "INSERT INTO plaid_calls (run_id, item_id, endpoint, request_id, error_code,"
             " http_status, duration_ms, called_at, plaid_api_version)"
-            " VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [_call_row(u, c, now) for c in u.calls],
         )
+
+    def _call_recorded(self, run_id: int, request_id: str | None) -> bool:
+        if request_id is None:
+            return False
+        row = self.conn.execute(
+            "SELECT 1 FROM plaid_calls WHERE run_id = ? AND request_id = ? LIMIT 1",
+            (run_id, request_id),
+        ).fetchone()
+        return row is not None
 
     def _upsert_item(self, item_id: str, fields: Mapping[str, Any], run_id: int, now: str) -> None:
         info = self.info("items")
@@ -769,11 +782,14 @@ class DbSyncWriter:
 
 
 def _call_row(u: ItemUpdate, c: RawResponse, now: str) -> tuple[Any, ...]:
+    # A failed call carries its error_code (sync.health.error_response); a success none.
+    code = c.data.get("error_code") if isinstance(c.data, Mapping) else None
     return (
         u.run_id,
         u.item_id,
         c.endpoint,
         c.request_id,
+        code if isinstance(code, str) and code else None,
         c.http_status,
         c.duration_ms,
         now,

@@ -379,6 +379,27 @@ def test_second_sync_is_skipped_while_one_runs(h: Harness) -> None:
     other.release()
 
 
+def test_skip_never_fails_when_the_database_stays_locked(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R5: the running sync may hold the write lock past the busy timeout; the
+    second worker still exits skipped_running, not internal_error."""
+    import sqlite3
+
+    def locked(*a: Any, **kw: Any) -> int:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(h.svc, "begin_run", locked)
+    other = FakeMutex(IDENT.mutex_sync)
+    assert other.acquire()
+    try:
+        assert h.run("sync", "--no-jitter") == ExitCode.SKIPPED_RUNNING
+        assert h.status()["message_key"] == wm.MessageKey.SKIPPED_RUNNING
+        assert h.status()["run_id"] is None
+    finally:
+        other.release()
+
+
 def test_database_lock_alone_also_blocks_and_mutex_is_released(h: Harness) -> None:
     from tallyport.platform.windows import sync_lock_path
 

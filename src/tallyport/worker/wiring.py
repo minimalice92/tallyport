@@ -8,7 +8,10 @@ One object per worker process (`build_services`):
 - database: one connection on the worker's thread (reads, settings, user-data
   writes, maintenance) and one more owned by the single writer thread
   (`ThreadedSyncWriter`), which every Plaid-data write goes through (rule 21);
-- migrations: run on open, after an encrypted pre-migration snapshot (rule 9);
+- migrations: run on open, after an encrypted pre-migration snapshot (rule 9). The
+  tray and a worker may open an old database at the same time: the migration lock
+  beside the database lets one of them snapshot and migrate while the other waits,
+  then finds nothing pending (review R5);
 - provider: built on first use, never at open, with the environment from
   `worker.environment.resolve_environment` and the keys for that environment. Direct
   builds its own httpx.Client with timeouts and pool limits (rule 12). Missing keys
@@ -47,12 +50,13 @@ from tallyport.contracts.storage import ItemUpdate, Rebuilder
 from tallyport.contracts.worker import AccountMatch, BankStatus, RunResult, Trigger
 from tallyport.link.page import DEFAULT_TEXT
 from tallyport.link.session import LocalLinkSession
+from tallyport.platform.windows import FileLock, migration_lock_path
 from tallyport.products import ACCOUNTS, REGISTRY
 from tallyport.providers.direct import DirectProvider
 from tallyport.secrets import dbkey
 from tallyport.secrets import keys as secret_keys
 from tallyport.storage import db
-from tallyport.storage.cipher import Connection
+from tallyport.storage.cipher import Connection, DatabaseBusy, DatabaseError
 from tallyport.storage.importer import UpstreamImportError, run_import_command
 from tallyport.storage.migrator import SqlMigrator, pre_migration_backup
 from tallyport.storage.rebuild import SqlRebuilder
@@ -77,6 +81,7 @@ from tallyport.worker.update_check import GitHubUpdateChecker
 log = logging.getLogger(__name__)
 
 SNAPSHOT_FOLDER: Final = "pre-migration"  # under the data folder: encrypted, same key
+MIGRATION_LOCK_WAIT_S: Final = 120.0  # another process's migration: wait this long
 CLIENT_USER_ID: Final = "internal.client_user_id"
 # Runs that change a connection without syncing (remove, replace-apply) are logged
 # under the connection trigger: sync_runs.trigger allows no other value for them.
@@ -128,26 +133,60 @@ def snapshot_folder(identity: Identity, local_appdata: str | None = None) -> Pat
     return identity.data_dir(local_appdata) / SNAPSHOT_FOLDER
 
 
+class MigrationBusy(DatabaseBusy):
+    """Another process kept the database busy while this one tried to migrate it:
+    nothing was changed here; open again shortly (the tray retries)."""
+
+
 def open_app_database(
-    store: SecretStore, identity: Identity, local_appdata: str | None = None
+    store: SecretStore,
+    identity: Identity,
+    local_appdata: str | None = None,
+    *,
+    lock_wait_s: float = MIGRATION_LOCK_WAIT_S,
 ) -> Connection:
     """Open (creating on first run) the app's database and run pending migrations
     after an encrypted snapshot (rule 9). Shared by the worker and the tray. Raises
-    what storage.db.open_database raises, and SchemaTooNew."""
+    what storage.db.open_database raises, SchemaTooNew, and MigrationBusy.
+
+    Migrating holds the migration lock, and whether anything is pending is decided
+    again once it is held: of two processes opening an old database together, one
+    snapshots and migrates, the other waits and then finds nothing to do (R5)."""
     path = identity.database_path(local_appdata)
     conn = db.open_database(store, path=path, ident=identity, create=True)
     try:
         migrator = SqlMigrator(conn, __version__)
-        if migrator.pending() or migrator.current_version() > migrator.latest_version():
-            stored = dbkey.read_key(store, identity)
-            key = stored.current if stored is not None else None
-            migrator.migrate(
-                pre_migration_backup(conn, key, snapshot_folder(identity, local_appdata))
-            )
+        if _needs_migrator(migrator):
+            lock = FileLock(migration_lock_path(identity, local_appdata))
+            if not lock.acquire(lock_wait_s):
+                raise MigrationBusy("another process is migrating the database")
+            try:
+                if _needs_migrator(migrator):
+                    stored = dbkey.read_key(store, identity)
+                    key = stored.current if stored is not None else None
+                    migrator.migrate(
+                        pre_migration_backup(conn, key, snapshot_folder(identity, local_appdata))
+                    )
+            except DatabaseError as ex:
+                if not _is_busy(ex):
+                    raise
+                raise MigrationBusy("the database stayed busy during a migration") from None
+            finally:
+                lock.release()
     except BaseException:
         conn.close()
         raise
     return conn
+
+
+def _needs_migrator(migrator: SqlMigrator) -> bool:
+    current = migrator.current_version()
+    return current != migrator.latest_version()
+
+
+def _is_busy(ex: BaseException) -> bool:
+    text = str(ex).lower()
+    return "locked" in text or "busy" in text
 
 
 def _rows(conn: Any, sql: str, params: Sequence[Any] = ()) -> list[tuple[Any, ...]]:

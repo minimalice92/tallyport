@@ -412,3 +412,21 @@ def test_tables_and_snapshot_helpers(h: Harness) -> None:
     assert {"accounts", "transactions"} <= tables
     assert set(wiring.maps_by_table()) == tables
     assert wiring.snapshot_folder(IDENT, h.appdata).parent == IDENT.data_dir(h.appdata)
+
+
+def test_a_failed_call_is_recorded_once_with_its_error_code(h: Harness) -> None:
+    """R5 (M3): the failing /item/get used to be inserted twice into plaid_calls (once
+    with the bank's evidence, error_code NULL, and again by record_failure)."""
+    assert h.run("link") == ExitCode.OK
+    h.fake._scripts["/item/get"].clear()
+    h.fake.script(
+        "/item/get",
+        ProviderError("/item/get", "ITEM_LOGIN_REQUIRED", request_id="req-login", http_status=400),
+    )
+    assert h.run("sync", "--trigger", "manual", "--no-jitter") == ExitCode.NEEDS_USER
+    rows = h.query(
+        "SELECT endpoint, error_code, http_status FROM plaid_calls WHERE request_id = ?",
+        "req-login",
+    )
+    assert rows == [("/item/get", "ITEM_LOGIN_REQUIRED", 400)]
+    assert h.query("SELECT COUNT(*) FROM plaid_calls WHERE error_code IS NOT NULL")[0][0] == 1
