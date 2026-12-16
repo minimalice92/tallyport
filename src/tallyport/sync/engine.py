@@ -382,7 +382,10 @@ class Engine:
         ctx = self._ctx(item, self.accounts, token)
         fresh.batches.append(self.accounts.normalize(ctx, [accounts_raw]))
         returned = account_ids(accounts_raw)
-        fresh.closed_account_ids = sorted(item.open_account_ids - returned)
+        # Plaid stopped returning it: closed. An excluded account is left alone; update
+        # mode's de-selected accounts are excluded, not closed (plan: update mode).
+        gone = item.open_account_ids - returned - item.excluded_account_ids
+        fresh.closed_account_ids = sorted(gone)
         accounts_changed = bool(returned - item.open_account_ids) and bool(item.open_account_ids)
 
         states: dict[str, ProductState] = {}
