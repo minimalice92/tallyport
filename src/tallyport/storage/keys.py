@@ -24,6 +24,15 @@ class KeyMissing(Exception):
     restores it from a backup. Never solved by making a new key."""
 
 
+class KeyRotationInProgress(KeyMissing):
+    """The stored value is a key rotation in progress (`rotating:<new>:<old>`, written by
+    tallyport.secrets.dbkey). Open the database through that module, which tries both
+    keys and settles the rotation. The message never holds the value."""
+
+
+ROTATING_PREFIX: Final = "rotating:"
+
+
 class KeyInvalid(Exception):
     """A stored key is not 64 hex characters. The message never holds the value."""
 
@@ -40,6 +49,8 @@ def encode_key(key: bytes) -> str:
 
 def decode_key(text: str) -> bytes:
     value = text.strip().lower()
+    if value.startswith(ROTATING_PREFIX):
+        raise KeyRotationInProgress("database key rotation in progress: open via secrets.dbkey")
     if not KEY_TEXT_RE.fullmatch(value):
         raise KeyInvalid("the stored database key is not 64 hex characters")
     return bytes.fromhex(value)
