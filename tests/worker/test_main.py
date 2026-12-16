@@ -45,6 +45,7 @@ from tallyport.worker import main as wm
 from tallyport.worker import schedule as sch
 from tallyport.worker.cancel import request_cancel
 from tallyport.worker.services import (
+    AccountNotPurgeableError,
     DatabaseInUseError,
     ImportFailedError,
     KeyRotationError,
@@ -142,6 +143,8 @@ class Services:
         self.link_calls: list[tuple[LinkMode, str | None]] = []
         self.link_runs: list[int] = []
         self.recorded_links: list[tuple[int, str]] = []
+        self.purged: list[str] = []
+        self.accounts = {"key-x": False, "key-in": True}  # account_key -> included
         self.record_error: Exception | None = None
         self.link_outcome: LinkOutcome | ProviderError = LinkOutcome(LinkMode.NEW, "item-new")
         self.remaining: int | None = 5
@@ -236,6 +239,15 @@ class Services:
         self.recorded_links.append((run_id, item_id))
         if self.record_error is not None:
             raise self.record_error
+
+    def purge_account(self, account_key: str) -> dict[str, int]:
+        assert IDENT.mutex_sync in FakeMutex.held  # under the sync lock
+        if account_key not in self.accounts:
+            raise AccountNotPurgeableError("unknown account")
+        if self.accounts[account_key]:
+            raise AccountNotPurgeableError("account is still included")
+        self.purged.append(account_key)
+        return {"transactions": 42, "balances": 3}
 
     def connections_remaining(self) -> int | None:
         return self.remaining
@@ -942,3 +954,28 @@ def test_link_record_failed_twice_is_reported_not_relinked(h: Harness) -> None:
     assert h.svc.runs[1][2:] == ["failed", "LINK_RECORD_FAILED"]
     assert len(h.svc.link_calls) == 1  # never linked again
     assert FakeMutex.held == set()
+
+
+def test_purge_account(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO")
+    assert h.run("purge-account", "--account-key", "key-x") == ExitCode.OK
+    assert h.svc.purged == ["key-x"]
+    assert h.status()["message_key"] == wm.MessageKey.ACCOUNT_PURGED
+    assert "transactions=42" in caplog.text
+    assert FakeMutex.held == set()
+
+
+@pytest.mark.parametrize("key", ["key-in", "key-nope"])
+def test_purge_account_refuses_included_or_unknown(h: Harness, key: str) -> None:
+    assert h.run("purge-account", "--account-key", key) == ExitCode.USAGE
+    assert h.status()["command"] == "purge-account"
+    assert h.svc.purged == []
+    assert h.run("purge-account") == ExitCode.USAGE
+
+
+def test_purge_account_waits_its_turn_behind_a_sync(h: Harness) -> None:
+    other = FakeMutex(IDENT.mutex_sync)
+    other.acquire()
+    assert h.run("purge-account", "--account-key", "key-x") == ExitCode.SKIPPED_RUNNING
+    assert h.svc.purged == []
+    other.release()

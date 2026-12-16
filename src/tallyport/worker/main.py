@@ -75,6 +75,7 @@ from tallyport.worker.cancel import FileCancel
 from tallyport.worker.files import write_atomic
 from tallyport.worker.progress import ProgressFile
 from tallyport.worker.services import (
+    AccountNotPurgeableError,
     DatabaseInUseError,
     ImportFailedError,
     KeyRotationError,
@@ -117,6 +118,7 @@ class MessageKey:
     LINK_ABANDONED = "worker.link_abandoned"
     LINK_FAILED = "worker.link_failed"
     LINK_RECORD_FAILED = "worker.link_record_failed"
+    ACCOUNT_PURGED = "worker.account_purged"
     BUDGET_EXHAUSTED = "worker.budget_exhausted"
     SECRETS_UNAVAILABLE = "worker.secrets_unavailable"
     SCHEMA_TOO_NEW = "worker.schema_too_new"
@@ -210,6 +212,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--ini", type=Path, required=True)
     s.add_argument("--db", type=Path, required=True)
     s.add_argument("--secure-delete", action="store_true")
+    cmd(Command.PURGE_ACCOUNT).add_argument("--account-key", required=True)
     cmd(Command.REGISTER_TASK)
     cmd(Command.UNREGISTER_TASK)
     s = cmd(Command.UNINSTALL_CLEANUP)
@@ -614,6 +617,26 @@ class Worker:
 
         return self._with_locks(Command.IMPORT_UPSTREAM, run)
 
+    def purge_account(self, args: argparse.Namespace) -> Outcome:
+        """Delete one excluded account's Plaid rows (contract v5), under the sync locks
+        so no sync writes that account meanwhile. The tray has already confirmed."""
+
+        def run() -> Outcome:
+            try:
+                counts = self.s.purge_account(args.account_key)
+            except AccountNotPurgeableError as ex:
+                raise UsageError(f"purge-account: {ex}") from None
+            # WorkerStatus has no field for the counts (contract v5): they go to the log.
+            log.info(
+                "purged an excluded account: %s",
+                ", ".join(f"{t}={n}" for t, n in sorted(counts.items())) or "nothing stored",
+            )
+            return self._status(
+                Command.PURGE_ACCOUNT, ExitCode.OK, message_key=MessageKey.ACCOUNT_PURGED
+            )
+
+        return self._with_locks(Command.PURGE_ACCOUNT, run)
+
     def dispatch(self, args: argparse.Namespace) -> Outcome:
         handlers: dict[str, Callable[[argparse.Namespace], Outcome]] = {
             Command.SYNC: self.sync,
@@ -628,6 +651,7 @@ class Worker:
             Command.ROTATE_KEY: self.rotate_key,
             Command.REBUILD: self.rebuild,
             Command.IMPORT_UPSTREAM: self.import_upstream,
+            Command.PURGE_ACCOUNT: self.purge_account,
         }
         return handlers[args.command](args)
 
