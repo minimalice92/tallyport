@@ -17,7 +17,7 @@ import pytest
 from tallyport.branding import identity
 from tallyport.mcp import data, results, tools
 from tallyport.mcp.protocol import UnknownResource, UnknownTool
-from tallyport.reader import open_reader
+from tallyport.reader import NotAllowed, open_reader
 from tallyport.storage.cipher import open_encrypted
 from tallyport.testing import fixture_db
 from tallyport.testing.fakes import MemorySecretStore
@@ -89,15 +89,18 @@ def test_paging_follows_the_cursor(make_toolbox: MakeToolbox) -> None:
     box, _, _ = make_toolbox()
     args: dict[str, Any] = {"from": "2025-01-01", "limit": 5}
     first = text_of(box, "transactions", args)
-    m = re.search(r"showing 1-5 of (\d+) · cursor: (\S+)", first)
+    m = re.search(r"showing 1-5 of (\d+)(\+?) · cursor: (\S+)", first)
     assert m, first
-    second = text_of(box, "transactions", {**args, "cursor": m.group(2)})
+    assert m.group(1) == "1005" and m.group(2) == "+"  # counted only 1,000 past the page
+    second = text_of(box, "transactions", {**args, "cursor": m.group(3)})
     assert "showing 6-10 of" in second
     assert first.splitlines()[2] != second.splitlines()[2]
-    wrong = box.call_tool("transactions", {"limit": 5, "cursor": m.group(2)})
+    wrong = box.call_tool("transactions", {"limit": 5, "cursor": m.group(3)})
     assert wrong.is_error and "different query" in wrong.text
     junk = box.call_tool("transactions", {"cursor": "abc"})
     assert junk.is_error
+    exact = text_of(box, "transactions", {"from": "2026-11-01", "limit": 5})
+    assert re.search(r"showing 1-5 of \d+ · cursor", exact), exact  # few matches: exact
 
 
 def test_amount_range_is_exact(make_toolbox: MakeToolbox) -> None:
@@ -510,6 +513,83 @@ def test_no_error_oracle_on_hidden_rows(make_toolbox: MakeToolbox) -> None:
             assert outcomes == [False, False], (view, column)
             probed += 1
     assert probed >= 15
+
+
+def shadow_sql(s: data.Session, view: str) -> str:
+    return str(
+        s.reader.conn.execute(
+            "SELECT sql FROM sqlite_temp_master WHERE type = 'view' AND name = ?", [view]
+        ).fetchone()[0]
+    )
+
+
+def test_the_barrier_is_only_skipped_for_fixed_tools(make_toolbox: MakeToolbox) -> None:
+    box, _, _ = make_toolbox({"ai.hidden_groups": ["Family"], "ai.allow_sql": True})
+    assert [t.name for t in tools.TOOLS if t.user_sql] == ["sql"]
+    with data.session(box.opener) as s:  # the default keeps the barrier
+        assert "LIMIT -1" in shadow_sql(s, "v_transactions")
+    with data.session(box.opener, barrier=False) as s:
+        assert "LIMIT -1" not in shadow_sql(s, "v_transactions")
+        with pytest.raises(NotAllowed):  # user SQL never runs without the barrier
+            s.reader.user_query("SELECT 1 AS one", offset=0, limit=1, timeout_s=2)
+
+
+def test_the_toolbox_asks_for_the_barrier_only_for_sql(
+    make_toolbox: MakeToolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box, _, _ = make_toolbox({"ai.hidden_groups": ["Family"], "ai.allow_sql": True})
+    asked: list[bool] = []
+    real_session = data.session
+
+    def spy(opener: Any, **kw: Any) -> Any:
+        asked.append(kw.get("barrier", True))
+        return real_session(opener, **kw)
+
+    monkeypatch.setattr(data, "session", spy)
+    text_of(box, "transactions", {"from": "2025-01-01"})
+    assert asked == [False]
+    asked.clear()
+    text_of(box, "sql", {"query": "SELECT 1 AS one"})
+    assert asked == [True]
+
+
+def test_no_fixed_tool_puts_argument_text_into_sql(
+    make_toolbox: MakeToolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fixed tools run without the barrier, so none may evaluate anything the AI
+    wrote: every argument reaches SQLite as a bound value, never as SQL text."""
+    box, _, _ = make_toolbox({"ai.hidden_groups": ["Family"], "ai.allow_sql": True})
+    seen: list[str] = []
+    real_query = data.GuardedReader.query
+
+    def spy(self: data.GuardedReader, sql: str, *args: Any, **kw: Any) -> Any:
+        seen.append(sql)
+        return real_query(self, sql, *args, **kw)
+
+    def no_user_sql(*args: Any, **kw: Any) -> Any:
+        raise AssertionError("a fixed tool ran user SQL")
+
+    monkeypatch.setattr(data.GuardedReader, "query", spy)
+    monkeypatch.setattr(data.GuardedReader, "user_query", no_user_sql)
+    calls = list(SAMPLE_CALLS)  # these run too, under the no-user-SQL guard
+    checked = 0
+    for tool in tools.TOOLS:
+        if tool.user_sql:
+            continue
+        payload = "zq') OR json('x') OR ('"
+        strings = {p.name: f"{payload}{p.name}" for p in tool.params if p.type == "string"}
+        calls.append((tool.name, strings))
+        for p in strings:
+            calls.append((tool.name, {p: strings[p]}))
+            checked += 1
+    for name, args in calls:
+        seen.clear()
+        box.call_tool(name, args)
+        texts = [v for v in args.values() if isinstance(v, str) and v.startswith("zq")]
+        for sql in seen:
+            for t in texts:
+                assert t not in sql, (name, args, sql[:200])
+    assert checked >= 15  # every string parameter of every fixed tool
 
 
 @pytest.mark.parametrize(("name", "args"), SAMPLE_CALLS)
