@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# <img src="../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> AI access
+<p align="center"><img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">AI access</h1>
 
 Tallyport has a built-in, read-only server that AI apps can use to answer questions
 about your money from your synced data: "how much did we spend on groceries last
