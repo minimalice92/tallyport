@@ -27,7 +27,7 @@ from tallyport.platform.windows import TaskScheduler, WindowsMutex
 from tallyport.ui.data import TrayData
 from tallyport.ui.options import sync_startup_setting
 from tallyport.ui.platform import RunKeyStartup
-from tallyport.ui.services import TRIAL_LIMITS, Services
+from tallyport.ui.services import TRIAL_LIMITS, RecoveryKit, Services
 from tallyport.ui.workerclient import WorkerClient
 
 log = logging.getLogger(__name__)
@@ -188,3 +188,23 @@ def build_services(
         versions=versions(),
         close=conn.close,
     )
+
+
+def recovery_kit(
+    identity: Identity, local_appdata: str | None = None
+) -> RecoveryKit:  # pragma: no cover (real Credential Manager)
+    """Keys and backup without the database, for the recovery screen (F31)."""
+    kit = RecoveryKit(identity)
+    try:
+        store = secret_store(identity)
+        keys_mod = optional("keys")
+        kit.keys = KeysAdapter(keys_mod, store, identity) if keys_mod else None
+    except Exception:
+        log.exception("Credential Manager unavailable for recovery")
+    backup_mod = optional("backup")
+    if backup_mod is not None and hasattr(backup_mod, "default_service"):
+        try:
+            kit.backup = backup_mod.default_service(identity, local_appdata)
+        except Exception:
+            log.exception("backup service unavailable for recovery")
+    return kit

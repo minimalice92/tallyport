@@ -33,24 +33,94 @@ def page_factories() -> list[Any]:  # pragma: no cover (needs a display)
     return [GeneralPage, ConnectionsPage, ActivityPage, OptionsPage]
 
 
+def ui_state_file(services: Any) -> Any:
+    """Next to the logs, in the app's data folder (tests point log_dir at a temp dir)."""
+    from tallyport.ui.uistate import FILE_NAME, UiStateFile
+
+    return UiStateFile(services.log_dir.parent / FILE_NAME)
+
+
 def attach(app: Any) -> None:  # pragma: no cover (needs a display)
-    """Hooks that run once the tray is up."""
+    """Hooks that run once the tray is up: notifications, the recovery screen when a
+    sync finds the keys gone, and the first-run wizard."""
+    import wx
+
+    from tallyport.ui import wizard
+    from tallyport.ui.notifications import NotificationCenter
+    from tallyport.ui.wxui.notify import WxNotifier
+
+    c = app.controller
+    state_file = ui_state_file(app.services)
+    try:
+        notifier = WxNotifier(app.services.identity, app.tray)
+        app.notifications = NotificationCenter(c, notifier, state_file, app.on_action)
+        c.listeners.append(app.notifications)
+    except Exception:
+        log.exception("notifications unavailable")
+    c.on_recovery = lambda: wx.CallAfter(recover_running, app)
+    state = state_file.load()
+    if wizard.needed(state):
+        wx.CallAfter(run_wizard, app, state_file)
 
 
-def show_help(app: Any) -> None:  # pragma: no cover (needs a display)
+def run_wizard(app: Any, state_file: Any) -> None:  # pragma: no cover (needs a display)
+    from tallyport.ui.wxui.wizard import FirstRunWizard
+
+    state = state_file.load()  # the notification center may have saved since
+    add_bank = FirstRunWizard(None, app.controller, state).run()
+    if not state.wizard_done:
+        return
+    current = state_file.load()
+    current.wizard_done = True
+    state_file.save(current)
+    if getattr(app, "notifications", None) is not None:
+        app.notifications.state.wizard_done = True
     app.open("general")
+    if add_bank:
+        app.open("connections")
+        page = app.window.page("connections")
+        if page is not None:
+            page.start_add()
+
+
+def recover_running(app: Any) -> None:  # pragma: no cover (needs a display)
+    """A worker reported the keys unavailable: offer Restore or new Plaid keys, using
+    the live services; then try a sync again."""
+    from tallyport.ui.wxui import recovery
+
+    s = app.services
+    folder = ""
+    try:
+        folder = str(s.settings.get("backup.folder") or "")
+    except Exception:
+        log.exception("could not read the backup folder")
+    if recovery.ask(None, s, folder) is recovery.Outcome.RETRY:
+        app.controller.leave_recovery()
+        app.controller.sync_now()
+
+
+def show_help(app: Any, topic: str = "how_to_use") -> None:  # pragma: no cover (display)
+    from tallyport.ui.wxui.help import HelpDialog
+
+    HelpDialog(None, app.controller, topic).Show()
 
 
 def start_services(identity: Identity) -> Any:  # pragma: no cover (real services)
+    """Build the services; if the keys can't open the database, show the recovery
+    screen until the user restores, re-enters keys and it opens, or quits."""
     from tallyport.ui import wiring
+    from tallyport.ui.wxui import recovery
     from tallyport.ui.wxui.dialogs import show_message
 
-    try:
-        return wiring.build_services(identity)
-    except wiring.ServicesNotWired as ex:
-        log.error("tray services are not wired in this build: %s", ex)
-        show_message(None, UserMessage(t("worker.internal_error"), "", "NOT_WIRED"))
-    except recovery_errors() as ex:
-        log.error("keys unavailable at start: %s", type(ex).__name__)
-        show_message(None, UserMessage(t("worker.secrets_unavailable"), "", "SECRETS"))
-    return None
+    while True:
+        try:
+            return wiring.build_services(identity)
+        except wiring.ServicesNotWired as ex:
+            log.error("tray services are not wired in this build: %s", ex)
+            show_message(None, UserMessage(t("worker.internal_error"), "", "NOT_WIRED"))
+            return None
+        except recovery_errors() as ex:
+            log.error("keys unavailable at start: %s", type(ex).__name__)
+            kit = wiring.recovery_kit(identity)
+            if recovery.ask(None, kit) is not recovery.Outcome.RETRY:
+                return None

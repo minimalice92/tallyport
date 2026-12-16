@@ -11,11 +11,11 @@ import wx
 
 from tallyport.ui.glossary import t
 from tallyport.ui.secretforms import ENVIRONMENTS, PassphraseForm, PlaidKeysForm, RestoreForm
-from tallyport.ui.services import Services
+from tallyport.ui.services import SecretContext
 from tallyport.ui.wxui.dialogs import show_message
 
 
-def secret_field(parent: Any, s: Services) -> wx.TextCtrl:  # pragma: no cover (display)
+def secret_field(parent: Any, s: SecretContext) -> wx.TextCtrl:  # pragma: no cover (display)
     field = wx.TextCtrl(parent, style=wx.TE_PASSWORD)
     keys = s.keys
 
@@ -62,7 +62,7 @@ class _Form(wx.Dialog):  # pragma: no cover (needs a display)
 
 
 class PlaidKeysDialog(_Form):  # pragma: no cover (needs a display)
-    def __init__(self, parent: Any, s: Services) -> None:
+    def __init__(self, parent: Any, s: SecretContext) -> None:
         super().__init__(parent, t("keys.title"), t("keys.intro"))
         self.s = s
         warn = wx.StaticText(self, label=t("keys.warning"))
@@ -75,7 +75,7 @@ class PlaidKeysDialog(_Form):  # pragma: no cover (needs a display)
             wx.Choice(self, choices=[t(f"keys.env.{e}") for e in ENVIRONMENTS]),
         )
         try:
-            current = str(s.settings.get("plaid.environment"))
+            current = str(s.settings.get("plaid.environment")) if s.settings else "sandbox"
         except Exception:
             current = "sandbox"
         self.env.SetSelection(ENVIRONMENTS.index(current) if current in ENVIRONMENTS else 0)
@@ -95,7 +95,7 @@ class PlaidKeysDialog(_Form):  # pragma: no cover (needs a display)
 
 
 class PassphraseDialog(_Form):  # pragma: no cover (needs a display)
-    def __init__(self, parent: Any, s: Services) -> None:
+    def __init__(self, parent: Any, s: SecretContext) -> None:
         super().__init__(parent, t("passphrase.title"), t("passphrase.intro"))
         self.s = s
         n = s.keys.min_passphrase_length if s.keys else 12
@@ -115,7 +115,7 @@ class PassphraseDialog(_Form):  # pragma: no cover (needs a display)
 
 
 class RestoreDialog(_Form):  # pragma: no cover (needs a display)
-    def __init__(self, parent: Any, s: Services, folder: str = "") -> None:
+    def __init__(self, parent: Any, s: SecretContext, folder: str = "") -> None:
         super().__init__(parent, t("restore.title"), t("restore.intro"))
         self.s = s
         self.file = self.row(

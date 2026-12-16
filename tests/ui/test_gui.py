@@ -36,7 +36,10 @@ def pump(wx_app: Any, ms: int = 300) -> None:
 
 def test_tray_and_window(wx_app: Any, services: Services) -> None:
     from tallyport.ui.app import TrayApp
+    from tallyport.ui.pages import ui_state_file
+    from tallyport.ui.uistate import UiState
 
+    ui_state_file(services).save(UiState(wizard_done=True))  # no modal wizard here
     app = TrayApp(wx_app, services, open_tab="general")
     pump(wx_app)
     assert app.window.IsShown()
@@ -63,3 +66,28 @@ def test_assign_dialog(wx_app: Any, services: Services) -> None:
     dlg._collect()
     assert m.validate() == []
     dlg.Destroy()
+
+
+def test_help_recovery_and_wizard(wx_app: Any, services: Services) -> None:
+    from tallyport.ui.controller import TrayController
+    from tallyport.ui.uistate import UiState
+    from tallyport.ui.wxui.help import HelpDialog
+    from tallyport.ui.wxui.recovery import RecoveryDialog
+    from tallyport.ui.wxui.wizard import FirstRunWizard
+
+    class Tray:
+        def show(self, tray: Any) -> None:
+            pass
+
+    c = TrayController(services, Tray())
+    help_dlg = HelpDialog(None, c, "whats_next")
+    help_dlg.Show()
+    pump(wx_app, 200)
+    help_dlg.Destroy()
+    rec = RecoveryDialog(None, services)
+    rec.Show()
+    pump(wx_app, 200)
+    rec.Destroy()
+    wiz = FirstRunWizard(None, c, UiState())  # built, not run (RunWizard is modal)
+    assert len(wiz.pages) >= 4
+    wiz.wiz.Destroy()

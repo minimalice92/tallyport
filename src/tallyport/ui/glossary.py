@@ -349,6 +349,51 @@ TEXT: Final[Mapping[str, str]] = {
     "restore.failed": "The backup could not be restored. Check the passphrase and that the "
     "file is a {app} backup, then try again.",
     "restore.done": "Restored. Your bank connections are back.",
+    # --- Notifications (never for a successful sync) ------------------------------------
+    "notify.needs_action.title": "{bank} needs you",
+    "notify.needs_action.body": "Click to re-login so syncing can carry on.",
+    "notify.error.title": "{bank} could not be synced",
+    "notify.error.body": "Click to see what happened in the Activity tab.",
+    "notify.consent.title": "{bank}: access ends in {days} days",
+    "notify.consent.body": "Click to re-login and keep the bank connection working.",
+    "notify.recurring.title": "Recurring charge",
+    "notify.summary.title": "Your week",
+    "notify.summary.body": "{count} new transactions arrived this week.",
+    # --- Help -----------------------------------------------------------------------------
+    "help.title": "{app} Help",
+    "help.how_to_use": "How to use",
+    "help.whats_next": "What's next",
+    "help.missing": "The user guide is not included in this copy. You can read it on the "
+    "project's web page.",
+    # --- Recovery screen (F31) ------------------------------------------------------------
+    "recovery.title": "{app} can't open your data",
+    "recovery.body": "The keys {app} keeps in Windows Credential Manager are missing or "
+    "don't match your data. This happens after a Windows reinstall or when Credential "
+    "Manager was cleared. Restore from a backup with its passphrase: your data and bank "
+    "connections come back without linking any bank again. If only the Plaid keys are "
+    "missing, enter them again.",
+    "recovery.restore": "&Restore from a backup…",
+    "recovery.keys": "Enter Plaid &keys…",
+    "recovery.retry": "&Try again",
+    "recovery.quit": "&Quit",
+    # --- First-run wizard (F29) -----------------------------------------------------------
+    "wizard.title": "Set up {app}",
+    "wizard.welcome.title": "Welcome",
+    "wizard.welcome.body": "{app} keeps an encrypted copy of your bank data on this PC "
+    "and brings it up to date a few times a day. This takes a few minutes: your Plaid "
+    "keys, a backup passphrase and folder, when to sync, and then your first bank.",
+    "wizard.backup.title": "Backups",
+    "wizard.backup.body": "Backups hold your data and your bank connections, encrypted "
+    "with your passphrase. With a backup you can move to a new PC without linking any "
+    "bank again.",
+    "wizard.backup_folder_name": "{app} Backups",
+    "wizard.schedule.title": "When to sync",
+    "wizard.schedule.body": "{app} syncs at these times, and catches up after the PC was "
+    "off or asleep. You can change them later in Options.",
+    "wizard.finish.title": "Ready",
+    "wizard.finish.body": "Next, add your first bank. Each bank connection uses one of "
+    "the bank connections your Plaid plan allows, for good, so add each bank only once.",
+    "wizard.finish.add_bank": "&Add my first bank now",
     "phase.plan": "getting ready",
     "phase.fresh": "new transactions and balances",
     "phase.detail": "cards, loans, investments and recurring charges",
