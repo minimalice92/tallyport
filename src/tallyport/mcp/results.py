@@ -22,6 +22,7 @@ CELL_MAX: Final = 80
 # Room kept for footers and closing lines while rows are added.
 _RESERVE: Final = 400
 _ELLIPSIS: Final = "…"
+MAX_CURSOR_DIGITS: Final = 7  # offsets up to 9,999,999
 
 
 class ToolError(Exception):
@@ -57,7 +58,12 @@ def decode_cursor(args: Mapping[str, Any]) -> int:
         return 0
     text = str(raw)
     offset_text, _, key = text.partition("~")
-    if not offset_text.isdigit() or key != filter_key(args):
+    if (
+        not (0 < len(offset_text) <= MAX_CURSOR_DIGITS)
+        or not offset_text.isascii()
+        or not offset_text.isdigit()
+        or key != filter_key(args)
+    ):
         raise ToolError(
             "That cursor belongs to a different query: repeat the same filters with it, "
             "or leave the cursor out to start again."
