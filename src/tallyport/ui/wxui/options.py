@@ -20,6 +20,7 @@ from tallyport.ui.controller import TrayController
 from tallyport.ui.errors import UserMessage
 from tallyport.ui.glossary import t
 from tallyport.ui.options import OptionsModel
+from tallyport.ui.secretforms import backup_error
 from tallyport.ui.wxui.dialogs import confirm, show_message
 from tallyport.ui.wxui.secrets import PassphraseDialog, PlaidKeysDialog, RestoreDialog, run_dialog
 
@@ -281,7 +282,7 @@ class OptionsPage(wx.ScrolledWindow):  # pragma: no cover (needs a display)
                 info = s.backup.back_up(Path(folder))
         except Exception as ex:
             log.error("backup failed: %s", type(ex).__name__)
-            show_message(self, UserMessage(t("backup.failed"), "", f"BACKUP_{type(ex).__name__}"))
+            show_message(self, backup_error(ex, "backup.failed", "BACKUP"))
             return
         show_message(self, UserMessage(t("backup.done", path=str(info.path)), "", is_error=False))
 

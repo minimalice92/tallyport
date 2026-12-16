@@ -82,6 +82,9 @@ class MainWindow(wx.Frame):  # pragma: no cover (needs a display)
         self.update_buttons()
 
     # --- tabs and buttons ----------------------------------------------------------------
+    def page(self, tab: str) -> Any:
+        return next((p for p in self.pages if p.tab == tab), None)
+
     def show_tab(self, tab: str) -> None:
         for i, page in enumerate(self.pages):
             if page.tab == tab:
