@@ -21,12 +21,15 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import secrets
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Final
+
+log = logging.getLogger(__name__)
 
 MAX_BODY: Final = 64 * 1024
 LINK_JS: Final = "https://cdn.plaid.com/link/v2/stable/link-initialize.js"
@@ -177,6 +180,9 @@ class LinkPage:
             self.result = parsed
             try:
                 ok, key = self._on_result(parsed)
+            except Exception as ex:  # the page always replies
+                log.error("link page: %s handling the result", type(ex).__name__)
+                ok, key = False, "link.failed"
             finally:
                 self._done.set()
         return 200, {"ok": ok, "message": key}
