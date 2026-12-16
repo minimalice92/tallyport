@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# <img src="../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> Integration guide
+<p align="center"><img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="64" height="64"></p>
+
+<h1 align="center">Integration guide</h1>
 
 How to read Tallyport's data from your own scripts, spreadsheets and tools. Everything here is read-only: nothing you do through these paths can change your data, your bank connections or your bank accounts.
 

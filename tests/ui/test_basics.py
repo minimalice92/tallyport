@@ -20,6 +20,7 @@ from tallyport.contracts.worker import (
     Trigger,
     WorkerStatus,
 )
+from tallyport.testing.fakes import MemorySecretStore
 from tallyport.ui import errors, formatting, pause, wiring
 from tallyport.ui.app import parse_args, split_action
 from tallyport.ui.data import TrayData
@@ -287,20 +288,15 @@ def test_app_args() -> None:
     assert split_action("open") == ("open", "")
 
 
-def test_wiring_helpers(monkeypatch: pytest.MonkeyPatch, identity: Identity) -> None:
-    monkeypatch.setitem(wiring.MODULES, "missing", "no_such_package.no_module")
-    with pytest.raises(wiring.ServicesNotWired):
-        wiring.module("missing")
-    assert wiring.optional("missing") is None
+def test_wiring_helpers(tmp_path: Path, identity: Identity) -> None:
     v = wiring.versions()
     assert {"app", "python", "plaid_api"} <= v.keys()
-    fake_direct = types.SimpleNamespace(TRIAL_MAX_CONNECTIONS=10, RESERVE_WARNING=3)
-    monkeypatch.setattr(wiring, "optional", lambda name: fake_direct)
-    assert wiring.limits().warn_when_remaining == 3
-    monkeypatch.setattr(wiring, "optional", lambda name: types.SimpleNamespace())
-    assert wiring.limits() == wiring.TRIAL_LIMITS
-    monkeypatch.setattr(wiring, "optional", lambda name: None)
-    assert wiring.limits() == wiring.TRIAL_LIMITS
+    assert wiring.limits().max_connections == 10
+    assert wiring.limits().warn_when_remaining == 4
+    store = MemorySecretStore()
+    backup = wiring.backup_service(store, identity, str(tmp_path))
+    assert backup.db_path == identity.database_path(str(tmp_path))
+    assert wiring.csv_export(store, identity, str(tmp_path)) is not None
 
 
 def test_keys_adapter(identity: Identity) -> None:

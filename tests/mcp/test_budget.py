@@ -10,12 +10,13 @@ import re
 import shutil
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 
 from tallyport.mcp import results, tools
 from tallyport.reader import open_reader
+from tallyport.storage.cipher import open_encrypted
 from tallyport.testing import fixture_db
 
 from .conftest import NOW, fixture_store, set_settings
@@ -84,6 +85,27 @@ BIG_CALLS: list[tuple[str, dict[str, Any]]] = [
 ]
 
 
+# A tool's time as a multiple of one cold read of v_transactions on the same machine
+# (about 0.4 s for 50,000 rows on a desktop). v_spending pairs transfers across all
+# posted rows, so a spending call costs about 1.7 floors whatever the range.
+FLOOR_FACTOR: Final = {"transactions": 1.4, "spending": 2.2, "sql": 2.2}
+SLACK_S: Final = 0.15
+
+
+def view_floor(path: Path) -> float:
+    """The best of three cold reads of v_transactions: what any query on it costs."""
+    best = float("inf")
+    for _ in range(3):
+        conn = open_encrypted(path, fixture_db.FIXTURE_KEY, read_only=True)
+        try:
+            started = time.monotonic()
+            conn.execute("SELECT * FROM v_transactions LIMIT 1").fetchall()
+            best = min(best, time.monotonic() - started)
+        finally:
+            conn.close()
+    return best
+
+
 @pytest.mark.parametrize("hidden", [[], ["Family"]])
 def test_fifty_thousand_transactions_stay_capped_and_fast(
     big_db: Path, tmp_path: Path, hidden: list[str]
@@ -95,10 +117,16 @@ def test_fifty_thousand_transactions_stay_capped_and_fast(
     box = tools.Toolbox(lambda: open_reader(store, path=path), clock=lambda: NOW)
     count = box.call_tool("sql", {"query": "SELECT COUNT(*) AS n FROM v_transactions"})
     assert int(count.text.splitlines()[-1]) > (20_000 if hidden else 45_000)
+    floor = view_floor(path)
     for name, args in BIG_CALLS:
         started = time.monotonic()
         res = box.call_tool(name, args)
         elapsed = time.monotonic() - started
         assert not res.is_error, (name, args, res.text)
         assert len(res.text) <= results.MAX_CHARS, (name, args, len(res.text))
-        assert elapsed < 5, (name, args, elapsed)  # each query is also cut at 2 s
+        # Measured against this machine's own cost of reading the view once, so a slow
+        # runner scales both sides: a tool may read its view about once, never build
+        # every row (a full count, or a hidden-group filter the planner can't push
+        # down), which costs 2.5 times the floor or more.
+        budget = FLOOR_FACTOR.get(name, 1.0) * floor + SLACK_S
+        assert elapsed < budget, (name, args, round(elapsed, 3), round(floor, 3))

@@ -174,6 +174,7 @@ def show_help(app: Any, topic: str = "how_to_use") -> None:  # pragma: no cover 
 def start_services(identity: Identity) -> Any:  # pragma: no cover (real services)
     """Build the services; if the keys can't open the database, show the recovery
     screen until the user restores, re-enters keys and it opens, or quits."""
+    from tallyport.storage.migrator import SchemaTooNew
     from tallyport.ui import wiring
     from tallyport.ui.wxui import recovery
     from tallyport.ui.wxui.dialogs import show_message
@@ -181,9 +182,9 @@ def start_services(identity: Identity) -> Any:  # pragma: no cover (real service
     while True:
         try:
             return wiring.build_services(identity)
-        except wiring.ServicesNotWired as ex:
-            log.error("tray services are not wired in this build: %s", ex)
-            show_message(None, UserMessage(t("worker.internal_error"), "", "NOT_WIRED"))
+        except SchemaTooNew:
+            log.error("the database is from a newer version")
+            show_message(None, UserMessage(t("worker.schema_too_new"), "", "SCHEMA_TOO_NEW"))
             return None
         except recovery_errors() as ex:
             log.error("keys unavailable at start: %s", type(ex).__name__)
