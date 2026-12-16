@@ -104,7 +104,11 @@ def test_tasks_and_defaults() -> None:
     assert re.search(r'Name: "startmenu";(?!.*unchecked)', tasks)
     assert re.search(r'Name: "startwithwindows";(?!.*unchecked)', tasks)
     icons = _section("Icons")
-    assert 'AppUserModelID: "{#AppUserModelId}"; Tasks: startmenu' in icons
+    # Start menu shortcut <display_name>.lnk with the toast AppUserModelID (lane E).
+    assert (
+        'Name: "{autoprograms}\\{#AppName}"; Filename: "{app}\\{#ExeTray}"; '
+        'AppUserModelID: "{#AppUserModelId}"; Tasks: startmenu'
+    ) in icons
 
 
 def test_task_registered_through_the_worker() -> None:

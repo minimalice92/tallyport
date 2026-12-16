@@ -197,3 +197,19 @@ def test_drift_detection_reports_paths_and_types_never_values() -> None:
     ]
     shape = fm.shape({"a": [None, {"x": 1}], "b": None})
     assert shape == {"$.a": "array", "$.a[].x": "number", "$.b": "null"}
+
+
+def test_check_map_accepts_key_columns_from_context() -> None:
+    snapshot = TableMap(
+        "holdings",
+        "$.holdings[*]",
+        ("item_id", "as_of_date", "account_id", "security_id"),
+        (FieldMap("quantity", "$.quantity", "TEXT", "decimal_text"),),
+    )
+    fm.check_map(snapshot)  # every key column comes from map_row's context
+    custom = TableMap("t", "$.x[*]", ("as_of_date", "lot"), (FieldMap("v", "$.v", "TEXT"),))
+    with pytest.raises(fm.FieldMapError, match="lot"):
+        fm.check_map(custom)  # still strict for any other column
+    fm.check_map(custom, context_keys={"lot"})
+    row = fm.map_row(snapshot.fields, {"quantity": Decimal("1.5")}, {"as_of_date": "2026-12-01"})
+    assert row == {"as_of_date": "2026-12-01", "quantity": "1.5"}
