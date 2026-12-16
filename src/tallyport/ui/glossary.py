@@ -102,6 +102,57 @@ TEXT: Final[Mapping[str, str]] = {
     "general.col_health": "Status",
     "general.col_last_sync": "Last sync",
     "general.col_progress": "Progress",
+    # --- Connections tab ----------------------------------------------------------------
+    "connections.add": "&Add bank…",
+    "connections.relogin": "&Re-login…",
+    "connections.accounts": "Add or remove a&ccounts…",
+    "connections.rename": "Re&name…",
+    "connections.group": "Change &group…",
+    "connections.rename_group": "Rename g&roup…",
+    "connections.include": "&Include",
+    "connections.exclude": "&Exclude",
+    "connections.replace": "Re&place…",
+    "connections.disconnect": "&Disconnect…",
+    "connections.no_group": "No group",
+    "connections.closed": "closed at the bank",
+    "connections.included": "included",
+    "connections.excluded": "excluded",
+    "connections.empty": "No bank connected yet. Choose Add bank to connect one.",
+    "connections.add_confirm": "Add a bank? Your browser opens Plaid's page, where you pick "
+    "your bank and sign in.",
+    "connections.replace_confirm": "Replace the connection to {bank}? Your browser opens "
+    "Plaid's page, where you sign in to the same bank again. Its accounts keep their history, "
+    "names and groups.",
+    "connections.budget": "Bank connections used: {used} of {limit}. This uses one more, for "
+    "good: removing a bank connection later does not give it back. {left} left now.",
+    "connections.budget_low": "Keep a few in reserve for banks that need a fresh link.",
+    "connections.budget_none": "No bank connections are left on your Plaid plan. Removing a "
+    "bank connection does not give one back.",
+    "connections.phone_step": "Plaid may first ask for your phone number and a code. That "
+    "step is Plaid's own, and you can skip it.",
+    "connections.waiting_link": "Finish in your browser. {app} waits until you are done.",
+    "connections.disconnect_confirm": "Disconnect {bank}? Plaid stops sharing its data with "
+    "{app}. This does not give back a bank connection.",
+    "connections.keep_data": "&Keep the data already synced",
+    "connections.rename_prompt": "Name for this bank connection (leave empty to use the "
+    "bank's name):",
+    "connections.rename_account_prompt": "Name for this account:",
+    "connections.group_prompt": "Group for the selected accounts (type a new name to create one):",
+    "connections.rename_group_prompt": "New name for the group {group}:",
+    "connections.col_name": "Bank or account",
+    "connections.col_detail": "Details",
+    "assign.title": "Accounts at {bank}",
+    "assign.intro": "Choose which accounts to track, and give each a name and a group. You "
+    "can change these later on the Connections tab.",
+    "assign.connection_name": "Name for this bank connection (optional):",
+    "assign.col_include": "Track",
+    "assign.col_account": "Account at the bank",
+    "assign.col_nickname": "Name",
+    "assign.col_group": "Group",
+    "assign.need_nickname": "Give {account} a name.",
+    "assign.need_group": "Choose a group for {account}.",
+    "assign.too_long": "Names can have at most {limit} characters.",
+    "assign.none_included": "Track at least one account, or disconnect the bank instead.",
     "phase.plan": "getting ready",
     "phase.fresh": "new transactions and balances",
     "phase.detail": "cards, loans, investments and recurring charges",
