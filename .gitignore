@@ -17,3 +17,6 @@ build/
 dist/
 *.spec
 .coverage
+
+# Office lock files (they hold the editing user's name)
+~$*

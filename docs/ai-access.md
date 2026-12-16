@@ -113,7 +113,9 @@ data is ("data as of 2026-12-01 06:00 UTC") and which filters were used. Amounts
 plain decimals in each row's currency. Different currencies are never added together.
 Big answers are cut at 50 rows (up to 500 when asked) and 8,000 characters, and end
 with "showing 1-50 of 312 · cursor: …" so the AI can ask for the next page or narrow
-the question. Each query stops after 2 seconds. Transactions default to the last 30
+the question. Transactions count matches only up to 1,000 past the page, so a long
+range shows "of 1050+" rather than an exact total; use spending for totals. Each
+query stops after 2 seconds. Transactions default to the last 30
 days, spending to the last 90, balance history to the last 365 (thinned to at most 60
 points per account).
 
