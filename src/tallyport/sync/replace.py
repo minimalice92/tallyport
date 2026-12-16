@@ -11,7 +11,8 @@ never balances or numbers):
   account): 30
 - same subtype: 20
 - same mask (the last digits the bank shows): 35; both masks known and different
-  makes the pair unlikely, so it scores nothing for the mask
+  means a different account, so the pair stays below MIN_SCORE whatever else
+  matches (two checking accounts at one bank differ only by mask)
 - name likeness (name or official name, case and punctuation ignored): up to 15
 
 Pairs are taken best score first, each account at most once on either side; an old
@@ -75,6 +76,8 @@ def score(old: AccountInfo, new: AccountInfo) -> int:
     if old.mask and old.mask == new.mask:
         total += W_MASK
     total += round(W_NAME * _name_likeness(old, new))
+    if old.mask and new.mask and old.mask != new.mask:
+        return min(total, MIN_SCORE - 1)
     return min(total, 100)
 
 
