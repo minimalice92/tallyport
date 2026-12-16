@@ -3,6 +3,7 @@
 need standard input and output.
 
     <cli> mcp                     the MCP server over stdio (MCP clients launch this)
+    <cli> mcp-http                the MCP server over Streamable HTTP (the tray runs it)
     <cli> query "SQL" [...]       read-only SQL over the views (tallyport.reader.cli)
     <cli> describe [NAME]         what a view and its columns mean
     <cli> views                   the view names
@@ -16,13 +17,14 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import BinaryIO, Final, TextIO
 
 from tallyport.branding import Identity, identity
 from tallyport.contracts.platform import SecretStore
-from tallyport.mcp import data, stdio
+from tallyport.mcp import child, data, stdio
 from tallyport.mcp.server import build_server, reader_opener
 from tallyport.reader import SqlReader, open_reader
 from tallyport.reader import cli as reader_cli
@@ -60,8 +62,9 @@ class _Sink:
 def _usage(ident: Identity) -> str:
     prog = ident.exe_cli.removesuffix(".exe")
     return (
-        f"usage: {prog} {{mcp,query,describe,views}} ...\n"
+        f"usage: {prog} {{mcp,mcp-http,query,describe,views}} ...\n"
         "  mcp                  serve the read-only MCP server over stdio\n"
+        "  mcp-http             serve it over Streamable HTTP until stopped (the tray runs this)\n"
         '  query "SQL"          read-only SQL over the views (see query --help)\n'
         "  describe [NAME]      what a view and its columns mean\n"
         "  views                list the views\n"
@@ -85,6 +88,7 @@ def main(
     stdout: BinaryIO | None = None,
     out: TextIO | None = None,
     err: TextIO | None = None,
+    stop: threading.Event | None = None,
 ) -> int:
     ident = ident or identity()
     args = list(sys.argv[1:] if argv is None else argv)
@@ -106,6 +110,33 @@ def main(
             server = build_server(reader_opener(the_store, path=db_path, ident=ident), ident=ident)
             stdio.serve(server, protocol_in, protocol_out)
             return EXIT_OK
+        if command == child.COMMAND:
+            options = args[1:]
+            instances = [
+                a.removeprefix(child.INSTANCE) for a in options if a.startswith(child.INSTANCE)
+            ]
+            extra = [
+                a for a in options if a != child.WATCH_STDIN and not a.startswith(child.INSTANCE)
+            ]
+            if (
+                extra
+                or len(instances) > 1
+                or not all(i.isalnum() and len(i) <= 32 for i in instances)
+            ):
+                (err or sys.stderr).write(
+                    f"{child.COMMAND} takes only {child.WATCH_STDIN} and {child.INSTANCE}ID\n"
+                )
+                return EXIT_USAGE
+            watch = (stdin or sys.stdin.buffer) if child.WATCH_STDIN in args else None
+            return child.run_http_child(
+                the_store,
+                db_path=db_path,
+                ident=ident,
+                local_appdata=local_appdata,
+                watch=watch,
+                stop=stop,
+                instance=instances[0] if instances else "",
+            )
         if command in READER_COMMANDS:
 
             def factory() -> SqlReader:

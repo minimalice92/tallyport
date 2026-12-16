@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Streamable HTTP transport, hosted by the tray (plan: AI access, Safety).
+"""The Streamable HTTP transport (plan: AI access, Safety). It runs in its own
+process, `<cli> mcp-http`, which the tray starts and supervises with
+`tallyport.mcp.child.HttpChild`; never host it inside the tray (R8 N1).
 
 One endpoint, `POST /mcp`, answers each JSON-RPC request with one JSON response
 (no server-initiated streams, so GET and DELETE return 405). Every request needs
@@ -8,7 +10,7 @@ The server listens on 127.0.0.1 only unless the user allows other devices; on
 loopback it also checks the Host header, and any Origin header must be a loopback
 origin, which blocks DNS-rebinding pages in a browser.
 
-Hosting API for the tray (lane E):
+Inside the child process (`child.run_http_child`):
 
     host = HttpHost(build_server(reader_opener(store)), store, port=47815)
     host.start()          # -> the port in use (the next free one if 47815 is taken)
