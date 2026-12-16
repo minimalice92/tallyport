@@ -51,12 +51,20 @@ def attach(app: Any) -> None:  # pragma: no cover (needs a display)
 
     c = app.controller
     state_file = ui_state_file(app.services)
+    notifier = None
     try:
         notifier = WxNotifier(app.services.identity, app.tray)
         app.notifications = NotificationCenter(c, notifier, state_file, app.on_action)
         c.listeners.append(app.notifications)
     except Exception:
         log.exception("notifications unavailable")
+    from tallyport.ui.updates import UpdateWatcher
+
+    center = getattr(app, "notifications", None)
+    app.updates = UpdateWatcher(
+        c, state_file, notifier, app.on_action, state=center.state if center else None
+    )
+    c.listeners.append(app.updates)
     c.on_recovery = lambda: wx.CallAfter(recover_running, app)
     c.on_restore = lambda: wx.CallAfter(restore_running, app)
     state = state_file.load()
