@@ -14,6 +14,7 @@ import logging
 from typing import BinaryIO
 
 from tallyport.mcp.protocol import (
+    INTERNAL_ERROR,
     INVALID_REQUEST,
     MAX_MESSAGE_BYTES,
     PARSE_ERROR,
@@ -26,7 +27,7 @@ log = logging.getLogger(__name__)
 
 
 def _write(out: BinaryIO, text: str) -> None:
-    out.write(text.encode("utf-8") + b"\n")
+    out.write(text.encode("utf-8", errors="replace") + b"\n")
     out.flush()
 
 
@@ -52,7 +53,11 @@ def serve(server: Server, stdin: BinaryIO, stdout: BinaryIO) -> None:
         except UnicodeDecodeError:
             _write(stdout, dumps(error_response(None, PARSE_ERROR, "parse error: not UTF-8")))
             continue
-        reply = server.handle_text(text)
+        try:
+            reply = server.handle_text(text)
+        except Exception as ex:  # never end the session over one message
+            log.error("MCP stdio message failed: %s", type(ex).__name__)
+            reply = dumps(error_response(None, INTERNAL_ERROR, "internal error"))
         if reply is not None:
             _write(stdout, reply)
     log.info("MCP stdio server stopped: input closed")

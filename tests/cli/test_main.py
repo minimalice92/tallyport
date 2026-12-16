@@ -111,6 +111,33 @@ def test_oversized_line_is_refused_and_the_loop_continues() -> None:
     assert replies[1] == {"jsonrpc": "2.0", "id": 9, "result": {}}
 
 
+def test_hostile_lines_never_end_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = build_server(reader_opener(MemorySecretStore()))
+    payload = (
+        b"[" * 200_000
+        + b"\n"
+        + b'{"jsonrpc":"2.0","id":1,"method":"\\ud800"}\n'
+        + b'{"jsonrpc":"2.0","id":"\\udfff","method":"ping"}\n'
+        + lines(req(2, "ping"))
+    )
+    out = io.BytesIO()
+    stdio.serve(server, io.BytesIO(payload), out)
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert replies[0]["error"]["code"] == protocol.PARSE_ERROR
+    assert replies[1]["error"]["code"] == protocol.METHOD_NOT_FOUND
+    assert replies[-1] == {"jsonrpc": "2.0", "id": 2, "result": {}}
+
+    def broken(text: str) -> str:
+        raise RuntimeError("s3cr3t")
+
+    monkeypatch.setattr(server, "handle_text", broken)
+    out = io.BytesIO()
+    stdio.serve(server, io.BytesIO(lines(req(3, "ping"), req(4, "ping"))), out)
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [r["error"]["code"] for r in replies] == [protocol.INTERNAL_ERROR] * 2
+    assert b"s3cr3t" not in out.getvalue()
+
+
 def test_missing_key_is_a_tool_message_not_a_crash(tmp_path: Path, db: Path) -> None:
     out = io.BytesIO()
     code = cli.main(
