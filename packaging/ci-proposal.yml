@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: Apache-2.0
+# PROPOSAL from lane H (M7) for .github/workflows/packaging.yml. Lanes don't edit
+# .github/; the coordinator reviews, pins the marked actions by commit SHA, and adds it.
+#
+# - Pull requests (including forks): build credhelper, the executables and the
+#   installer, unsigned, with no secrets; read-only token.
+# - Pushes to master: the same, plus artifacts.
+# - Tags v*: the release job adds checksums, the SBOM, provenance attestations and
+#   the GitHub release. Signing runs only when signing secrets exist (rule 25).
+#
+# Placeholders to resolve before adding:
+#   PIN-ME             commit SHA of the named action release (never a tag)
+#   INNO_VERSION/SHA   the pinned Inno Setup release and its installer's SHA-256
+#   SBOM step          needs cyclonedx-bom in requirements/dev.txt (not locked yet)
+name: Packaging
+
+on:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "installer/**"
+      - "native/**"
+      - "src/**"
+      - "assets/icons/**"
+      - "requirements/**"
+      - "tests/packaging/**"
+      - "LICENSE"
+      - "NOTICE"
+      - "THIRD-PARTY-NOTICES.txt"
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaging-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  INNO_VERSION: "7.0.0" # PIN-ME: the release docs/releasing.md names
+  INNO_SHA256: "0000000000000000000000000000000000000000000000000000000000000000" # PIN-ME
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      # True only on this repository's own pushes and tags when a signing route is
+      # configured; fork pull requests never see secrets, so this is false there.
+      HAS_SIGNING: ${{ github.event_name != 'pull_request' && secrets.SIGNING_CERT_BASE64 != '' }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+          architecture: x64
+
+      - name: Install locked dependencies (hashes required)
+        run: python -m pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
+
+      - name: Install pinned Inno Setup (not preinstalled on windows-2025)
+        run: |
+          $exe = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest "https://files.jrsoftware.org/is/7/innosetup-$env:INNO_VERSION.exe" -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw "Inno Setup checksum mismatch" }
+          $dir = "$env:RUNNER_TEMP\inno"
+          Start-Process $exe -Wait -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/CURRENTUSER","/DIR=$dir"
+          "ISCC=$dir\ISCC.exe" >> $env:GITHUB_ENV
+
+      - name: Build credhelper.dll (MSVC, x86 and x64)
+        run: ./native/credhelper/build.ps1
+
+      - name: Packaging tests (DLL argument checks, installer script compiles)
+        env:
+          CREDHELPER_DLL: ${{ github.workspace }}\build\credhelper\x64\credhelper.dll
+        run: python -m pytest tests/packaging -v
+
+      - name: Build the three executables (PyInstaller)
+        run: python packaging/build.py exes
+
+      - name: Sign executables and credhelper
+        if: env.HAS_SIGNING == 'true'
+        env:
+          SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          # One signing step for whichever route is configured (D4); this is the
+          # certificate-file route. SignPath or Artifact Signing replace this step.
+          $pfx = "$env:RUNNER_TEMP\sign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending)[0].FullName
+          $files = @(Get-ChildItem dist/bin/*.exe) + @(Get-ChildItem build/credhelper/*/credhelper.dll)
+          & $signtool sign /f $pfx /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $files.FullName
+          if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+          "SIGNTOOL_EXE=$signtool" >> $env:GITHUB_ENV
+          "SIGNING_PFX=$pfx" >> $env:GITHUB_ENV
+
+      - name: Build the installer (Inno Setup; signs setup and uninstaller when signing is on)
+        env:
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          if ($env:HAS_SIGNING -eq 'true') {
+            # Inno Setup replaces $f with the file to sign.
+            $env:SIGNTOOL_COMMAND = "`"$env:SIGNTOOL_EXE`" sign /f `"$env:SIGNING_PFX`" /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `$f"
+          }
+          python packaging/build.py installer --iscc "$env:ISCC"
+
+      - name: Remove the signing certificate
+        if: always() && env.HAS_SIGNING == 'true'
+        run: Remove-Item -Force "$env:SIGNING_PFX" -ErrorAction SilentlyContinue
+
+      - name: Checksums
+        run: |
+          $files = @(Get-ChildItem dist/*setup*.exe) + @(Get-ChildItem dist/bin/*.exe)
+          $files | ForEach-Object { "{0} *{1}" -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content -Encoding ascii dist/SHA256SUMS.txt
+
+      - name: SBOM (CycloneDX) of the frozen runtime set
+        # Needs cyclonedx-bom (Apache-2.0, build only) in requirements/dev.txt.
+        run: python -m cyclonedx_py requirements requirements/runtime.txt --output-format JSON --output-file dist/sbom.cdx.json
+
+      - uses: actions/upload-artifact@PIN-ME # v4.x
+        with:
+          name: packages
+          path: |
+            dist/*setup*.exe
+            dist/bin/*.exe
+            dist/SHA256SUMS.txt
+            dist/sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && github.event.repository.fork == false
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release
+      id-token: write # provenance attestations
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@PIN-ME # v4.x
+        with:
+          name: packages
+          path: dist
+
+      - uses: actions/attest-build-provenance@PIN-ME # v2.x
+        with:
+          subject-path: |
+            dist/*setup*.exe
+            dist/bin/*.exe
+            dist/sbom.cdx.json
+
+      - name: Publish the release (installer name matches the update check's *setup*.exe)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: pwsh
+        run: |
+          $assets = @(Get-ChildItem dist/*setup*.exe) + @("dist/SHA256SUMS.txt", "dist/sbom.cdx.json")
+          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --verify-tag --notes-from-tag $assets
