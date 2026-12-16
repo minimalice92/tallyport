@@ -160,9 +160,9 @@ def test_ai_dialogs(wx_app: Any) -> None:
     from tallyport.ui.wxui.ai import ConnectionDialog, SetupDialog
 
     from .conftest import MemorySettings
-    from .test_aiaccess import FakeHost, FakeSupervisor
+    from .test_aiaccess import FakeChild, FakeTokens
 
-    h = AiHost(MemorySettings(), lambda cfg, cb: (FakeHost(cfg), FakeSupervisor(cb, cfg.port)))
+    h = AiHost(MemorySettings(), FakeChild, FakeTokens())
     h.apply()
     d = ConnectionDialog(None, h)
     d.Show()

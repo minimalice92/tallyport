@@ -468,7 +468,8 @@ TEXT: Final[Mapping[str, str]] = {
     "ai.http_off": "Turn on AI access and the local web connection first, then apply.",
     "ai.other_devices_warning": "Let other computers on your network connect? They still "
     "need the token, but anyone on the network who gets it can read your financial data. "
-    "Windows may ask about the firewall: allow private networks only.",
+    "Windows may ask whether to let {cli} through the firewall: allow private networks "
+    "only.",
     "ai.setup_title": "Set up an AI app",
     "ai.copy_setup": "&Copy",
     "ai.copied": "Copied. Paste it where the steps say.",

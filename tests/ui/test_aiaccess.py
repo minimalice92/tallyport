@@ -4,10 +4,6 @@
 from __future__ import annotations
 
 import json
-import threading
-import urllib.error
-import urllib.request
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -51,94 +47,112 @@ def test_snippets() -> None:
     assert "http://127.0.0.1:1/mcp" in web and "Bearer tok" in web
 
 
-class FakeHost:
-    def __init__(self, cfg: ai.HostConfig) -> None:
-        self.cfg = cfg
-        self.url = f"http://127.0.0.1:{cfg.port}/mcp"
+class FakeChild:
+    def __init__(self, on_change: Any) -> None:
+        self.on_change = on_change
+        self.running = False
+        self.restarts = 0
+        self.port: int | None = None
+
+    @property
+    def url(self) -> str | None:
+        return None if self.port is None else f"http://127.0.0.1:{self.port}/mcp"
+
+    def start(self) -> None:
+        self.running = True
+        self.port = 47815
+        self.on_change(self.port)
+
+    def restart(self) -> None:
+        self.restarts += 1
+
+    def stop(self) -> None:
+        self.running = False
+        self.port = None
+
+
+class FakeTokens:
+    def __init__(self) -> None:
         self.tok = "t1"
 
-    def token(self) -> str:
+    def load(self) -> str:
         return self.tok
 
-    def rotate_token(self) -> str:
+    def rotate(self) -> str:
         self.tok = "t2"
         return self.tok
 
 
-class FakeSupervisor:
-    def __init__(self, on_change: Any, port: int) -> None:
-        self.on_change, self.port = on_change, port
-        self.running = False
-
-    def start(self) -> None:
-        self.running = True
-        self.on_change(self.port)
-
-    def stop(self) -> None:
-        self.running = False
-
-
-def test_host_follows_settings() -> None:
+def test_child_follows_settings() -> None:
     s = MemorySettings()
-    made: list[tuple[ai.HostConfig, FakeSupervisor]] = []
+    made: list[FakeChild] = []
     ports: list[int | None] = []
 
-    def factory(cfg: ai.HostConfig, on_change: Any) -> tuple[Any, Any]:
-        sup = FakeSupervisor(on_change, cfg.port)
-        made.append((cfg, sup))
-        return FakeHost(cfg), sup
+    def factory(on_change: Any) -> FakeChild:
+        made.append(FakeChild(on_change))
+        return made[-1]
 
-    h = ai.AiHost(s, factory, ports.append)
-    assert h.url() is None and h.token() == "" and h.rotate_token() == ""
+    h = ai.AiHost(s, factory, FakeTokens(), ports.append)
+    assert h.url() is None
     h.status_changed()
-    assert len(made) == 1 and made[0][1].running and h.port == 47815
+    assert len(made) == 1 and made[0].running and h.port == 47815
     assert h.url() == "http://127.0.0.1:47815/mcp" and h.token() == "t1"
-    assert h.rotate_token() == "t2"
     h.apply()
-    assert len(made) == 1  # nothing changed, nothing rebuilt
+    assert len(made) == 1 and made[0].restarts == 0  # nothing changed
     s.set("ai.http_port", 5000)
     h.apply()
-    assert len(made) == 2 and not made[0][1].running and made[1][1].running
+    assert len(made) == 1 and made[0].restarts == 1  # the child reads the new port
     s.set("ai.allow_other_devices", True)
     h.apply()
-    assert len(made) == 3 and made[2][0].allow_other_devices
+    assert made[0].restarts == 2
+    assert h.rotate_token() == "t2" and made[0].restarts == 3  # new token: restart
     s.set("ai.http_enabled", False)
     h.apply()
-    assert not made[2][1].running and h.url() is None and ports[-1] is None
+    assert not made[0].running and h.url() is None and ports[-1] is None
     s.set("ai.http_enabled", True)
-    s.set("ai.enabled", False)  # AI access off: no host either
+    s.set("ai.enabled", False)  # AI access off: no child either
     h.apply()
-    assert len(made) == 3
+    assert len(made) == 1 and h.child is None
+    assert h.rotate_token() == "t2"  # no child to restart
     h.progress_changed()
     h.message("x")
 
 
-def test_host_start_failure() -> None:
-    def factory(cfg: ai.HostConfig, on_change: Any) -> tuple[Any, Any]:
-        raise OSError("port")
+def test_child_start_failure() -> None:
+    def factory(on_change: Any) -> Any:
+        raise OSError("cli missing")
 
-    h = ai.AiHost(MemorySettings(), factory)
+    h = ai.AiHost(MemorySettings(), factory, FakeTokens())
     h.apply()
-    assert h.host is None and h.config is None
+    assert h.child is None and h.config is None
+
+    class Stubborn(FakeChild):
+        def stop(self) -> None:
+            raise OSError("gone")
+
+    h2 = ai.AiHost(MemorySettings(), Stubborn, FakeTokens())
+    h2.apply()
+    h2.stop()  # only logged
+    assert h2.child is None
 
 
-def test_real_host_on_loopback(tmp_path: Path) -> None:
-    pytest.importorskip(ai.__name__.split(".")[0] + ".mcp.http")
-    s = MemorySettings({"ai.http_port": 0})  # an ephemeral loopback port
-    got = threading.Event()
-    h = ai.AiHost(
-        s, ai.lane_i_factory(MemorySecretStore(), IDENT, str(tmp_path)), lambda _p: got.set()
-    )
+def test_tray_never_enables_the_heap_cap() -> None:
+    """R8: the MCP heap cap is process-wide; only the CLI child may turn it on."""
+    data = pytest.importorskip(ai.__name__.split(".")[0] + ".mcp.data")
+    store = MemorySecretStore()
+    tokens = ai.Tokens(store, IDENT)
+    made: list[FakeChild] = []
+
+    def factory(on_change: Any) -> FakeChild:
+        made.append(FakeChild(on_change))
+        return made[-1]
+
+    h = ai.AiHost(MemorySettings(), factory, tokens)
     h.apply()
-    try:
-        assert got.wait(10)
-        url = h.url()
-        assert url is not None and url.startswith("http://127.0.0.1:")
-        assert len(h.token()) > 20
-        req = urllib.request.Request(url, data=b"{}", method="POST")
-        with pytest.raises(urllib.error.HTTPError) as err:
-            urllib.request.urlopen(req, timeout=5)
-        assert err.value.code in (401, 403)  # no token, no data
-    finally:
-        h.stop()
-    assert h.url() is None
+    first = h.token()
+    assert len(first) > 20 and h.token() == first  # stored, then reused
+    assert h.rotate_token() != first
+    h.stop()
+    assert data.heap_cap_enabled() is False
+    ai.lane_i_factory(IDENT)  # building the factory starts nothing
+    assert data.heap_cap_enabled() is False
