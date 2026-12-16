@@ -1,7 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# Troubleshooting
+# <img src="../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> Troubleshooting
 
 Start in the app: open **Activity**, select the line, and follow its "What to do". Every error message has **Copy details**, which copies the error code and Plaid's request ID and nothing else. Those two are safe to put in a bug report; amounts, account numbers, logs you haven't checked and keys are not.
 

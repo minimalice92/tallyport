@@ -1,6 +1,4 @@
-<img src="../../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
-
-# D6: Real banks and link order
+# <img src="../../assets/icons/tallyport.svg" alt="" width="32" height="32" align="top"> D6: Real banks and link order
 
 Status: settled, 2026-12-14
 
