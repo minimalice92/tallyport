@@ -110,7 +110,7 @@ def test_whole_view_with_exact_amounts(reader: FixtureReader, tmp_path: Path) ->
         assert digits == str(abs(int(row[minor]))) or int(row[minor]) == 0
         assert row[amount].count(".") == (1 if int(row[exp]) else 0)
     assert {r[header.index("currency")] for r in body} >= {"USD", "CAD"}
-    assert not dest.with_name("tx.csv.part").exists()
+    assert [p.name for p in dest.parent.iterdir()] == ["tx.csv"]  # no temp file left
 
 
 def test_date_range(reader: FixtureReader, tmp_path: Path) -> None:
@@ -191,6 +191,14 @@ def test_failed_query_leaves_no_file(reader: FixtureReader, tmp_path: Path) -> N
     with pytest.raises(TimeoutError):
         CsvExporter(Failing(reader)).export_csv("v_transactions", None, None, dest)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_existing_part_name_is_untouched(reader: FixtureReader, tmp_path: Path) -> None:
+    unrelated = tmp_path / "x.csv.part"
+    unrelated.write_text("someone else's file")
+    CsvExporter(reader).export_csv("v_accounts", None, None, tmp_path / "x.csv")
+    assert unrelated.read_text() == "someone else's file"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.csv", "x.csv.part"]
 
 
 def test_write_failure_removes_part(
