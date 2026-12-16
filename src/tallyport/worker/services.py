@@ -77,6 +77,12 @@ class WorkerServices(Protocol):
         Plaid calls under that run_id and never begins or finishes the run (R3)."""
         ...
 
+    def record_linked_item(self, run_id: int, item_id: str) -> None:
+        """After lane C's LINK_RECORD_FAILED: commit the minimal items row for a
+        connection whose access token is already saved (one try; raises on failure).
+        Makes no Plaid call and never links again."""
+        ...
+
     def connections_remaining(self) -> int | None:
         """Connection slots left under the provider's limits; None = no fixed limit."""
         ...
@@ -108,6 +114,13 @@ class WorkerServices(Protocol):
         ...
 
     # --- database maintenance (the worker holds the sync mutex for each) ------------------
+    def purge_account(self, account_key: str) -> dict[str, int]:
+        """Permanently delete the stored Plaid rows of one EXCLUDED account (lane A:
+        writer.purge_account) and write its `exclude` resync marker; returns rows
+        deleted per table. Raises AccountNotPurgeableError for an unknown or still
+        included account (contract v5)."""
+        ...
+
     def finish_interrupted_rotation(self) -> bool:
         """Before `open()`: if a key rotation was interrupted, keep only the key that
         opens the file (lane B: dbkey.finish_interrupted_rotation). True if it changed
@@ -162,3 +175,7 @@ class KeyRotationError(RuntimeError):
 
 class ImportFailedError(RuntimeError):
     """The plaid-sync files couldn't be imported; nothing was half-written."""
+
+
+class AccountNotPurgeableError(ValueError):
+    """purge-account refused: no such account key, or the account is still included."""
