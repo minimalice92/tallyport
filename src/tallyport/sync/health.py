@@ -13,7 +13,7 @@ from typing import Any, Final
 from tallyport.contracts.products import ErrorAction, classify
 from tallyport.contracts.provider import ProviderError, RawResponse
 from tallyport.products.base import utc_iso
-from tallyport.products.fieldmap import exact_json
+from tallyport.storage.fieldmaps import exact_json
 
 # items.status for each action that stops a bank until the user acts.
 STATUS_FOR_ACTION: Final[Mapping[ErrorAction, str]] = {

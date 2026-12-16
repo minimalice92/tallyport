@@ -29,9 +29,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Final, TypeVar
 
 from tallyport import branding
@@ -52,7 +52,13 @@ from tallyport.contracts.storage import ItemUpdate, SyncWriter
 from tallyport.contracts.worker import RunResult, Trigger
 from tallyport.products import build_registry
 from tallyport.products.accounts import AccountsModule, account_currencies, account_ids
-from tallyport.products.base import Cancelled, Clock, action_for, local_now
+from tallyport.products.base import (
+    Cancelled,
+    Clock,
+    InvestmentHistory,
+    action_for,
+    local_now,
+)
 from tallyport.sync import health
 from tallyport.sync.state import ItemState, StateSource
 from tallyport.sync.writer import SerialWriter
@@ -107,21 +113,35 @@ def _call_details(err: ProviderError | None) -> dict[str, Any]:
 
 @dataclass
 class _RunLookups:
-    """products.base.Lookups for this run: account currencies from this run's
-    /accounts/get first, then from the database."""
+    """products.base.Lookups for this run, from memory only (bank threads never touch
+    the database): account currencies from this run's /accounts/get, else the
+    stored balances; investment history as loaded before the run."""
 
-    state: StateSource
-    currencies: dict[str, dict[str, tuple[str, bool]]] = field(default_factory=dict)
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._stored: dict[str, Mapping[str, tuple[str, bool]]] = {}
+        self._fresh: dict[str, dict[str, tuple[str, bool]]] = {}
+        self._history: dict[str, InvestmentHistory | None] = {}
+
+    def load(self, items: Sequence[ItemState]) -> None:
+        with self._lock:
+            for i in items:
+                self._stored[i.item_id] = i.currencies
+                self._history[i.item_id] = i.investment_history
 
     def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None:
-        with self.lock:
-            found = self.currencies.get(item_id, {}).get(account_id)
-        return found or self.state.account_currency(item_id, account_id)
+        with self._lock:
+            return self._fresh.get(item_id, {}).get(account_id) or self._stored.get(
+                item_id, {}
+            ).get(account_id)
+
+    def investment_history(self, item_id: str) -> InvestmentHistory | None:
+        with self._lock:
+            return self._history.get(item_id)
 
     def remember(self, item_id: str, resp: RawResponse) -> None:
-        with self.lock:
-            self.currencies[item_id] = account_currencies(resp)
+        with self._lock:
+            self._fresh[item_id] = account_currencies(resp)
 
 
 class Engine:
@@ -150,6 +170,7 @@ class Engine:
         self.secrets = secrets
         self.identity = identity or branding.identity()
         self.run_id = run_id
+        self._local = threading.local()  # per bank thread: recording provider, pending update
         # The failed call behind a bank's "partial" result; one key per bank thread.
         self._failed_calls: dict[str, ProviderError] = {}
         self.clock = clock
@@ -158,7 +179,7 @@ class Engine:
             backoff_s if backoff_s is not None else (m * 60 for m in RETRY_BACKOFF_MINUTES)
         )
         self.timings: Timings = timings or (lambda item_id, step: None)
-        self.lookups = _RunLookups(state)
+        self.lookups = _RunLookups()
         self.modules: tuple[ProductModule, ...] = tuple(
             modules if modules is not None else build_registry(clock, self.lookups)
         )
@@ -179,6 +200,7 @@ class Engine:
         try:
             run_id = self.run_id
             items = self.state.items()
+            self.lookups.load(items)
             sync_now = trigger == Trigger.MANUAL
             banks = [i for i in items if i.syncable]
             plan = [(i, self._due_modules(i, trigger, sync_now)) for i in banks]
@@ -245,7 +267,7 @@ class Engine:
             item_id=item.item_id,
             access_token=token,
             product_state=status.state,
-            cursor=item.cursor if module.name == "transactions" else None,
+            cursor=None if item.resync_transactions else item.cursor,
             consented_products=frozenset(),
             last_success=status.last_success,
             first_run=status.last_success is None,
@@ -265,14 +287,18 @@ class Engine:
         progress: ProgressSink,
     ) -> BankResult:
         result = BankResult(item.item_id, RunResult.OK)
+        self._local.provider = _Recording(self.provider)
+        self._local.pending = None
         try:
             self._sync_bank(
                 writer, run_id, item, trigger, sync_now, refresh, cancel, progress, result
             )
         except Cancelled:
             result.result = RunResult.CANCELLED
+            self._evidence(writer)
             writer.record_failure(run_id, item.item_id, CANCELLED, None)  # not an error
         except _BankStopped as stop:
+            self._evidence(writer)
             result.result = stop.result
             result.error_code, result.request_id = stop.code, stop.request_id
             if stop.code:
@@ -283,8 +309,35 @@ class Engine:
             log.exception("bank %s failed: %s", item.item_id, type(ex).__name__)
             result.result = RunResult.FAILED
             result.error_code = "INTERNAL"
+            self._evidence(writer)
             writer.record_failure(run_id, item.item_id, "INTERNAL", None)
         return result
+
+    def _bank_provider(self) -> ConnectionProvider:
+        provider: ConnectionProvider = self._local.provider
+        return provider
+
+    def _track(self, update: ItemUpdate | None) -> None:
+        """The update this bank thread is building; its calls go there."""
+        self._local.pending = update
+        if update is not None:
+            self._local.provider.sink = update.calls
+
+    def _evidence(self, writer: SerialWriter) -> None:
+        """A bank that stops keeps its data uncommitted (rolled back), but the Plaid
+        calls it made are still recorded with their request_ids (rule 13)."""
+        update: ItemUpdate | None = getattr(self._local, "pending", None)
+        self._local.pending = None
+        if update is None or not update.calls:
+            return
+        evidence = ItemUpdate(run_id=update.run_id, item_id=update.item_id, phase=update.phase)
+        evidence.calls = list(update.calls)
+        try:
+            writer.commit_item(evidence)
+        except Exception as ex:
+            log.error(
+                "could not record the calls of bank %s: %s", update.item_id, type(ex).__name__
+            )
 
     def _sync_bank(
         self,
@@ -303,6 +356,7 @@ class Engine:
             raise _BankStopped(RunResult.FAILED, "ACCESS_TOKEN_MISSING", None)
         iid = item.item_id
         fresh = ItemUpdate(run_id=run_id, item_id=iid, phase=Phase.FRESH.value)
+        self._track(fresh)
 
         def check() -> None:
             if cancel.cancelled():
@@ -310,12 +364,17 @@ class Engine:
 
         # Phase 1: health, (refresh), accounts, transactions.
         check()
-        with _commit_status_on_stop(writer, fresh):
+        with _commit_status_on_stop(self, writer, fresh):
             got = self._required(
-                progress, cancel, fresh, iid, STEP_ITEM, lambda: self.provider.get_item(token)
+                progress,
+                cancel,
+                fresh,
+                iid,
+                STEP_ITEM,
+                lambda: self._bank_provider().get_item(token),
             )
         fresh.item_fields |= health.item_fields(got)
-        with _commit_status_on_stop(writer, fresh):
+        with _commit_status_on_stop(self, writer, fresh):
             accounts_raw, consented = self._phase1_calls(
                 progress, cancel, fresh, iid, token, refresh, got
             )
@@ -327,7 +386,7 @@ class Engine:
         accounts_changed = bool(returned - item.open_account_ids) and bool(item.open_account_ids)
 
         states: dict[str, ProductState] = {}
-        with _commit_status_on_stop(writer, fresh):
+        with _commit_status_on_stop(self, writer, fresh):
             for module in [m for m in self.modules if m.phase is Phase.FRESH]:
                 self._run_module(
                     progress,
@@ -349,11 +408,13 @@ class Engine:
         fresh.item_fields |= health.synced_at(self.clock())
         check()
         writer.commit_item(fresh)
+        self._track(None)
 
         # Phase 2: liabilities, investments, recurring.
         detail = ItemUpdate(run_id=run_id, item_id=iid, phase=Phase.DETAIL.value)
+        self._track(detail)
         states = {}
-        with _commit_status_on_stop(writer, detail):
+        with _commit_status_on_stop(self, writer, detail):
             for module in [m for m in self.modules if m.phase is Phase.DETAIL]:
                 check()
                 self._run_module(
@@ -376,6 +437,7 @@ class Engine:
             detail.item_fields |= health.synced_at(self.clock())
             check()
             writer.commit_item(detail)
+        self._track(None)
         if result.result == RunResult.PARTIAL and result.error_code:
             writer.record_failure(
                 run_id,
@@ -408,14 +470,19 @@ class Engine:
                     fresh,
                     iid,
                     STEP_REFRESH,
-                    lambda: self.provider.refresh_transactions(token),
+                    lambda: self._bank_provider().refresh_transactions(token),
                 )
             except _ProductError as ex:  # e.g. PRODUCTS_NOT_SUPPORTED: no refresh here
                 log.info("refresh not available for %s: %s", iid, ex.err.error_code)
         if cancel.cancelled():
             raise Cancelled
         accounts = self._required(
-            progress, cancel, fresh, iid, STEP_ACCOUNTS, lambda: self.provider.get_accounts(token)
+            progress,
+            cancel,
+            fresh,
+            iid,
+            STEP_ACCOUNTS,
+            lambda: self._bank_provider().get_accounts(token),
         )
         return accounts, health.consented_products(got)
 
@@ -461,7 +528,7 @@ class Engine:
             item_id=item.item_id,
             access_token=token,
             product_state=state,
-            cursor=item.cursor if module.name == "transactions" else None,
+            cursor=None if item.resync_transactions else item.cursor,
             consented_products=consented,
             last_success=status.last_success,
             first_run=status.last_success is None,
@@ -482,7 +549,7 @@ class Engine:
             progress.step_progress(item.item_id, module.name, pages, has_more)
 
         def fetch() -> list[RawResponse]:
-            return module.fetch(self.provider, ctx, cancel.cancelled, on_page)
+            return module.fetch(self._bank_provider(), ctx, cancel.cancelled, on_page)
 
         try:
             raw = self._step(
@@ -531,7 +598,7 @@ class Engine:
         call: Callable[[], T],
         errors: Any = None,
     ) -> T:
-        """Run one step with retries; record every response (and error) in update.calls.
+        """Run one step with retries (every call is recorded by the bank's _Recording).
 
         Raises _BankStopped for errors that need the user, _ProductError for the rest."""
         progress.step_started(item_id, step)
@@ -540,8 +607,7 @@ class Engine:
         while True:
             try:
                 out = call()
-            except ProviderError as err:
-                update.calls.append(health.error_response(err))
+            except ProviderError as err:  # already recorded by _Recording
                 action = action_for(errors or {}, err.error_code)
                 if action in health.NEEDS_USER:
                     update.item_fields |= health.error_fields(err.error_code, err.request_id)
@@ -554,8 +620,6 @@ class Engine:
                     continue
                 raise _ProductError(err) from None
             break
-        responses = out if isinstance(out, list) else [out]
-        update.calls.extend(r for r in responses if isinstance(r, RawResponse))
         progress.step_finished(item_id, step, int((time.monotonic() - started) * 1000))
         return out
 
@@ -576,8 +640,8 @@ class _commit_status_on_stop:  # used as a context manager
     """When a step needs the user, commit what the update holds (calls, the Item's
     new status) before the bank stops, so the tray shows "Re-login to <bank>"."""
 
-    def __init__(self, writer: SerialWriter, update: ItemUpdate) -> None:
-        self.writer, self.update = writer, update
+    def __init__(self, engine: Engine, writer: SerialWriter, update: ItemUpdate) -> None:
+        self.engine, self.writer, self.update = engine, writer, update
 
     def __enter__(self) -> None:
         return None
@@ -588,6 +652,34 @@ class _commit_status_on_stop:  # used as a context manager
         # The Item's new status is already in item_fields (from /item/get or _step).
         if isinstance(exc, _BankStopped) and exc.result is RunResult.NEEDS_USER:
             self.writer.commit_item(self.update)
+            self.engine._track(None)  # committed with its calls
+
+
+class _Recording:
+    """A bank's provider: forwards every call and keeps each response, and each
+    error as codes only, in `sink` (the update being built), so every request_id
+    is recorded, including pages a pagination restart discards (rule 13)."""
+
+    def __init__(self, provider: ConnectionProvider) -> None:
+        self._provider = provider
+        self.sink: list[RawResponse] = []
+
+    def __getattr__(self, name: str) -> Any:
+        attr = getattr(self._provider, name)
+        if not callable(attr):
+            return attr
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            try:
+                out = attr(*args, **kwargs)
+            except ProviderError as err:
+                self.sink.append(health.error_response(err))
+                raise
+            if isinstance(out, RawResponse):
+                self.sink.append(out)
+            return out
+
+        return call
 
 
 class _ProductError(Exception):

@@ -24,31 +24,30 @@ from tallyport.contracts.products import (
     TableMap,
 )
 from tallyport.contracts.provider import ConnectionProvider, RawResponse
-from tallyport.products import fieldmap
 from tallyport.products.base import (
-    RAW_FIELDS,
     Clock,
     Lookups,
     NoLookups,
     base_ctx,
     first_run_today,
     local_now,
+    map_object,
     resolve_currency,
     state_allows,
+    table_map,
     unknown_fields,
 )
+from tallyport.storage import fieldmaps as fm
 
 
 def _stream_table(rows_path: str) -> TableMap:
-    return TableMap(
+    return table_map(
         table="recurring_streams",
         rows_path=rows_path,
         key=("stream_id",),
         fields=(
             FieldMap("stream_id", "$.stream_id", "TEXT", "text", required=True),
-            FieldMap("item_id", "@item_id", "TEXT", required=True),
             FieldMap("account_id", "$.account_id", "TEXT", "text", required=True),
-            FieldMap("direction", "@direction", "TEXT", required=True),
             FieldMap("merchant_name", "$.merchant_name", "TEXT", "text"),
             FieldMap("description", "$.description", "TEXT", "text_or_empty"),
             FieldMap("category_primary", "$.personal_finance_category.primary", "TEXT", "text"),
@@ -64,16 +63,16 @@ def _stream_table(rows_path: str) -> TableMap:
             FieldMap(
                 "last_amount_minor", "$.last_amount.amount", "INTEGER", "decimal_to_minor", True
             ),
-            FieldMap("currency", "@currency", "TEXT", required=True),
-            FieldMap("currency_exponent", "@currency_exponent", "INTEGER", required=True),
             FieldMap("first_date", "$.first_date", "TEXT", "text"),
             FieldMap("last_date", "$.last_date", "TEXT", "text"),
             FieldMap("predicted_next_date", "$.predicted_next_date", "TEXT", "text"),
             FieldMap("status", "$.status", "TEXT", "text_or_unknown"),
             FieldMap("is_active", "$.is_active", "INTEGER", "bool_to_int", required=True),
-            FieldMap("transaction_ids_json", "$.transaction_ids", "TEXT", "json_text"),
-            *RAW_FIELDS,
+            FieldMap("transaction_ids_json", "$.transaction_ids", "TEXT", "json_list"),
         ),
+        # Direction (which list the stream came in) and the currency (the stream's,
+        # else its account's) come from outside the stream object: stored context.
+        context=("item_id", "direction", "currency", "currency_exponent"),
     )
 
 
@@ -122,7 +121,7 @@ class RecurringModule:
         for resp in raw:
             base = base_ctx(item, resp, now)
             for table, direction in _DIRECTIONS:
-                for obj in fieldmap.rows_of(table, resp.data):
+                for obj in fm.iter_rows(resp.data, table.rows_path):
                     account_id = str(obj.get("account_id"))
                     if account_id in item.excluded_account_ids:
                         continue
@@ -136,7 +135,7 @@ class RecurringModule:
                         )
                         | {"direction": direction}
                     )
-                    row = fieldmap.apply(table.fields, obj, ctx)
+                    row = map_object(table, obj, ctx, resp.plaid_api_version)
                     streams[row["stream_id"]] = row
         batch.rows = {"recurring_streams": list(streams.values())}
         batch.unknown_fields = unknown_fields(raw)
