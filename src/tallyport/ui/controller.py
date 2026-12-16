@@ -69,6 +69,7 @@ class TrayController:
         self.syncing = False
         self.recovery = False
         self.on_recovery: Callable[[], None] | None = None
+        self.on_restore: Callable[[], None] | None = None  # restore with the data closed
         self.on_job_done: list[Callable[[JobResult], None]] = []
         self._last_status = float("-inf")
         self._last_tooltip = float("-inf")

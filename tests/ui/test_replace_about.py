@@ -141,3 +141,22 @@ def test_about(tmp_path: Path) -> None:
     assert "not included" in about.notices_text(tmp_path)
     (tmp_path / about.NOTICES_FILE).write_text("wx: wxWindows", encoding="utf-8")
     assert about.notices_text(tmp_path) == "wx: wxWindows"
+
+
+def test_link_outcomes_say_dont_link_again() -> None:
+    from tallyport.contracts.worker import BankStatus, WorkerStatus
+    from tallyport.ui.errors import bank_error, job_message
+    from tallyport.ui.workerclient import JobResult
+
+    for code in ("LINK_NOT_SAVED", "LINK_MAY_EXIST", "LINK_RECORD_FAILED"):
+        msg = bank_error(code, "Tartan", "req-1")
+        assert "link" in msg.text.lower() and msg.error_code == code and msg.action == ""
+        assert "req-1" in msg.details
+    status = WorkerStatus(
+        "link",
+        int(ExitCode.OK),
+        message_key="worker.link_failed",
+        banks=[BankStatus("i1", "Tartan Bank", "ok", "LINK_RECORD_FAILED", "req-2")],
+    )
+    msg = job_message(JobResult("link", int(ExitCode.OK), status))
+    assert msg is not None and "Restart" in msg.text and msg.request_id == "req-2"
