@@ -1,0 +1,8 @@
+; SPDX-License-Identifier: Apache-2.0
+; Undecorated export names for Inno Setup's external functions (stdcall).
+LIBRARY credhelper
+EXPORTS
+    CredhelperWrite
+    CredhelperExists
+    CredhelperDelete
+    CredhelperDeletePrefix
