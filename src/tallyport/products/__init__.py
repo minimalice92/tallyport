@@ -28,7 +28,7 @@ def build_registry(
     return (
         TransactionsModule(clock),
         LiabilitiesModule(clock),
-        InvestmentsModule(clock),
+        InvestmentsModule(clock, lookups),
         RecurringModule(clock, lookups),
     )
 

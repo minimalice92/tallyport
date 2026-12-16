@@ -32,16 +32,16 @@ from tallyport.contracts.provider import (
     RawResponse,
     SyncPageRequest,
 )
-from tallyport.products import fieldmap
 from tallyport.products.base import (
-    RAW_FIELDS,
     Cancelled,
     Clock,
     action_for,
     base_ctx,
     local_now,
+    map_object,
     resolve_currency,
     state_allows,
+    table_map,
     unknown_fields,
 )
 
@@ -54,7 +54,7 @@ REMOVED_FIELDS: Final = frozenset(
     {"$.removed[]", "$.removed[].transaction_id", "$.removed[].account_id"}
 )
 
-TRANSACTIONS_TABLE = TableMap(
+TRANSACTIONS_TABLE = table_map(
     table="transactions",
     rows_path="$.added[*]",  # and $.modified[*]: the same objects
     key=("transaction_id",),
@@ -70,8 +70,6 @@ TRANSACTIONS_TABLE = TableMap(
         FieldMap("merchant_entity_id", "$.merchant_entity_id", "TEXT", "text"),
         FieldMap("original_description", "$.original_description", "TEXT", "text"),
         FieldMap("amount_minor", "$.amount", "INTEGER", "decimal_to_minor", required=True),
-        FieldMap("currency", "@currency", "TEXT", required=True),
-        FieldMap("currency_exponent", "@currency_exponent", "INTEGER", required=True),
         FieldMap("iso_currency_code", "$.iso_currency_code", "TEXT", "text"),
         FieldMap("unofficial_currency_code", "$.unofficial_currency_code", "TEXT", "text"),
         FieldMap("pending", "$.pending", "INTEGER", "bool_to_int", required=True),
@@ -90,8 +88,8 @@ TRANSACTIONS_TABLE = TableMap(
         FieldMap("counterparty_name", "$.counterparties[0].name", "TEXT", "text"),
         FieldMap("counterparty_entity_id", "$.counterparties[0].entity_id", "TEXT", "text"),
         FieldMap("payment_channel", "$.payment_channel", "TEXT", "text"),
-        *RAW_FIELDS,
     ),
+    context=("currency", "currency_exponent"),
 )
 
 
@@ -158,7 +156,9 @@ class TransactionsModule:
                 for obj in resp.data.get(key) or ():
                     if obj.get("account_id") in excluded:
                         continue
-                    row = fieldmap.apply(TRANSACTIONS_TABLE.fields, obj, _ctx_for(base, obj))
+                    row = map_object(
+                        TRANSACTIONS_TABLE, obj, _ctx_for(base, obj), resp.plaid_api_version
+                    )
                     upserts[row["transaction_id"]] = row
                     removed.pop(row["transaction_id"], None)
             for obj in resp.data.get("removed") or ():

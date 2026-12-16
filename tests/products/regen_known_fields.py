@@ -13,13 +13,13 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
-from tallyport.products import fieldmap
-from tallyport.products.fieldmap import field_paths
+from tallyport.products import drift
+from tallyport.products.drift import field_paths
 from tallyport.testing.fakes import RECORDED_ENDPOINTS
 
 ROOT = Path(__file__).resolve().parents[2]
 RECORDED = ROOT / "tests" / "fixtures" / "recorded"
-TARGET = Path(fieldmap.__file__).with_name("known_fields.py")
+TARGET = Path(drift.__file__).with_name("known_fields.py")
 SKIP = {"/sandbox/public_token/create", "/item/public_token/exchange", "/item/remove"}
 
 HEADER = '''# SPDX-License-Identifier: Apache-2.0

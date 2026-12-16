@@ -68,6 +68,13 @@ def run(eng: Engine, trigger: str = "schedule", **kw: Any) -> tuple[Any, Recordi
     return result, progress
 
 
+def assert_evidence_only(update: ItemUpdate) -> None:
+    """A stopped bank's commit: its calls, nothing else (no rows, cursor or status)."""
+    assert update.calls and all(c.request_id for c in update.calls if "error_code" not in c.data)
+    assert update.batches == [] and update.item_fields == {} and update.product_states == {}
+    assert update.closed_account_ids == []
+
+
 def batch(update: ItemUpdate, product: str) -> Any:
     return next(b for b in update.batches if b.product == product)
 
@@ -283,7 +290,11 @@ def test_one_bank_failing_never_stops_the_others() -> None:
     assert res["good"].result == RunResult.OK
     assert len(bad.calls_to("/accounts/get")) == 4  # first try plus 3 retries
     assert sum(slept) == 1 + 4 + 15  # backoff 1, 4, 15 (minutes in production)
-    assert writer.commits_for("bad") == []  # nothing of the failed phase committed
+    # Nothing of the failed phase is committed but its calls (rule 13).
+    (evidence,) = writer.commits_for("bad")
+    assert_evidence_only(evidence)
+    endpoints = [c.endpoint for c in evidence.calls]
+    assert endpoints == ["/item/get"] + ["/accounts/get"] * 4
     assert len(writer.commits_for("good")) == 2
     assert ("bad", "TIMEOUT") in {(f[1], f[2]) for f in writer.failures}
     assert writer.failure_calls == [("/accounts/get", None, 0)]
@@ -405,7 +416,14 @@ def test_cancel_drops_the_bank_in_flight() -> None:
     result, progress = run(eng, cancel=cancel)
     assert result.result == RunResult.CANCELLED
     assert result.banks[0].result == RunResult.CANCELLED
-    assert writer.commits == []  # cursor unchanged: nothing of the bank committed
+    # Cursor unchanged: nothing of the bank is committed but its calls.
+    (evidence,) = writer.commits
+    assert_evidence_only(evidence)
+    assert [c.endpoint for c in evidence.calls] == [
+        "/item/get",
+        "/accounts/get",
+        "/transactions/sync",
+    ]
     assert writer.failures == [(7, "b1", "CANCELLED", None)]
     assert progress.events[0][0] == "plan"
 
@@ -416,7 +434,10 @@ def test_cancel_while_waiting_to_retry() -> None:
     eng, writer, _ = make({"b1": good_bank(**{"/accounts/get": down})})
     eng.sleep = lambda s: cancel.cancel()
     result, _ = run(eng, cancel=cancel)
-    assert result.banks[0].result == RunResult.CANCELLED and writer.commits == []
+    assert result.banks[0].result == RunResult.CANCELLED
+    (evidence,) = writer.commits
+    assert_evidence_only(evidence)
+    assert evidence.calls[-1].data["error_code"] == "RATE_LIMIT_EXCEEDED"
 
 
 def test_progress_uses_learned_timings() -> None:
@@ -449,3 +470,68 @@ def test_run_result(results: list[RunResult], cancelled: bool, expected: RunResu
 
     banks = [BankResult(f"b{i}", r) for i, r in enumerate(results)]
     assert engine_mod._run_result(banks, cancelled) == expected
+
+
+def test_pages_discarded_by_a_restart_keep_their_request_ids() -> None:
+    page = {"added": [], "modified": [], "removed": [], "has_more": True}
+    restart = ProviderError(
+        "/transactions/sync", "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION", request_id="m-1"
+    )
+    last = {"added": [], "modified": [], "removed": [], "next_cursor": "C9", "has_more": False}
+    bank = good_bank(
+        **{
+            "/transactions/sync": [
+                page | {"next_cursor": "P1", "request_id": "p-1"},
+                restart,
+                last | {"request_id": "p-2"},
+            ]
+        }
+    )
+    eng, writer, _ = make({"b1": bank})
+    run(eng)
+    fresh = writer.commits[0]
+    sync_ids = [c.request_id for c in fresh.calls if c.endpoint == "/transactions/sync"]
+    assert sync_ids == ["p-1", "m-1", "p-2"]  # the discarded page is still evidence
+    assert batch(fresh, "transactions").raw[-1].request_id == "p-2"
+
+
+def test_an_account_included_again_resets_the_transactions_cursor() -> None:
+    bank = good_bank()
+    state = bank_state("b1", cursor="C-OLD", resync_transactions=True)
+    eng, writer, _ = make({"b1": bank}, [state])
+    run(eng)
+    assert bank.calls_to("/transactions/sync")[0].args["cursor"] is None
+    assert batch(writer.commits[0], "transactions").cursor  # a fresh cursor is stored
+
+
+def test_bank_threads_never_read_the_database() -> None:
+    from tallyport.products.base import InvestmentHistory
+
+    calls: list[str] = []
+    hist = InvestmentHistory("2025-01-01", NOW - dt.timedelta(days=3))
+    ok = ProductStatus(ProductState.ACTIVE, NOW - dt.timedelta(hours=1))
+
+    class Watched(MemoryState):
+        def items(self) -> list[Any]:
+            calls.append(threading.current_thread().name)
+            return super().items()
+
+        def account_currency(self, item_id: str, account_id: str) -> Any:
+            raise AssertionError("no per-call database reads")
+
+    state = bank_state(
+        "b1",
+        investment_history=hist,
+        products={"investments": ok},
+        currencies={"acct": ("CAD", False)},
+    )
+    bank = good_bank()
+    writer = FakeWriter()
+    provider = RoutingProvider({"access-sandbox-b1": bank})
+    eng = Engine(7, provider, writer, Watched([state]), secrets_for("b1"), clock=clock)
+    run(eng, trigger="manual")
+    assert calls == [threading.current_thread().name]
+    assert eng.lookups.account_currency("b1", "acct") == ("CAD", False)
+    # The preloaded history settles the window: the last 30 days only.
+    start = bank.calls_to("/investments/transactions/get")[0].args["start_date"]
+    assert start == NOW.date() - dt.timedelta(days=30)
