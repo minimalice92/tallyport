@@ -174,7 +174,13 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         super().__init__(parent)
         self.c = controller
         self.nodes: list[BankNode] = []
-        self.link = LinkFlow(self._start, self._sync, self.open_assign)
+        self.link = LinkFlow(
+            self._start,
+            self._sync,
+            self.open_assign,
+            controller.hold_syncs,
+            controller.release_syncs,
+        )
         self.replacing = model.ReplaceFlow(controller, self.open_matches)
         controller.on_job_done.append(self._job_done)
         gap = self.FromDIP(6)
@@ -267,8 +273,6 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         return self.c.sync_now(trigger=trigger)
 
     def _job_done(self, result: Any) -> None:
-        if result.command == Command.SYNC.value:
-            self.link.sync_finished()
         if self.IsShownOnScreen():
             self.refresh()
 
@@ -321,12 +325,7 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
             return
         item_id = bank.bank.connection_id
 
-        def done(result: Any) -> None:
-            if result.ok:
-                self.c.sync_now(trigger=Trigger.LINK)
-                self.link.pending_item = item_id
-
-        self.c.start_item_command(Command.UPDATE_ACCOUNTS, item_id, done)
+        self.link.begin(Command.UPDATE_ACCOUNTS, ["--item", item_id])
 
     def _on_disconnect(self, _e: wx.CommandEvent) -> None:
         bank, _ = self._selected()
