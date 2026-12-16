@@ -1,3 +1,5 @@
+<img src="assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # Privacy
 
 Tallyport has no telemetry, no analytics and no accounts of its own. Your bank data stays on your PC.
