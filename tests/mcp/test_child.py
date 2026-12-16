@@ -423,3 +423,26 @@ def test_child_exits_when_the_tray_is_killed(env: None, db: Path, tmp_path: Path
     finally:
         parent.kill()
         parent.wait(timeout=10)
+
+
+@pytest.mark.parametrize("port", [True, False, 0, -1, 65536, "47815", 4.5, None])
+def test_status_file_ports_are_validated(tmp_path: Path, port: Any) -> None:
+    class Alive:
+        pid = 1
+        returncode = None
+        stdin = None
+
+        def poll(self) -> None:
+            return None
+
+    sup = child.HttpChild(
+        local_appdata=str(tmp_path), command=["x"], popen=lambda argv, **kw: Alive()
+    )
+    sup.step()
+    path = child.status_path(local_appdata=str(tmp_path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    instance = sup._instance
+    path.write_text(json.dumps({"instance": instance, "port": 47815}), encoding="utf-8")
+    assert sup.port == 47815
+    path.write_text(json.dumps({"instance": instance, "port": port}), encoding="utf-8")
+    assert sup.port is None

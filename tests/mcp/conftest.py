@@ -13,6 +13,7 @@ import pytest
 
 from tallyport.branding import identity
 from tallyport.config.settings_store import DbSettingsStore
+from tallyport.mcp import data
 from tallyport.mcp.tools import Toolbox
 from tallyport.reader import open_reader
 from tallyport.storage.cipher import open_encrypted
@@ -34,6 +35,13 @@ def set_settings(path: Path, values: Mapping[str, Any]) -> None:
             store.set(k, v)
     finally:
         conn.close()
+
+
+@pytest.fixture(autouse=True)
+def http_allowed_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let HttpHost start in this test process without capping its heap: the cap is
+    per process and can't be lifted, and sessions here must stay uncapped."""
+    monkeypatch.setattr(data, "heap_cap_enabled", lambda: True)
 
 
 @pytest.fixture(scope="session")
