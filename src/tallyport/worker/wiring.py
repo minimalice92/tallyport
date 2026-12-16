@@ -4,6 +4,9 @@
 Until then the packed worker has nothing to run against: `build_services` raises
 ServicesNotWired and the worker exits INTERNAL with that logged. The coordinator
 replaces this body (plan: Integration gate, "fakes replaced by the real pieces").
+
+The provider's Plaid environment comes from
+`tallyport.worker.environment.resolve_environment(settings, secret_store, identity)`.
 """
 
 from __future__ import annotations
