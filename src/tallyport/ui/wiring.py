@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The real tray services, assembled from the other lanes' modules.
+"""The real tray services, assembled from the other lanes' modules by direct import.
 
 Lanes A (user data store), B (Credential Manager, database key, settings store,
-keys, scrubber), C (provider limits) and F (backup) are looked up by module name,
-so the tray builds before they merge; a missing piece raises ServicesNotWired,
-which the tray reports instead of crashing. At the integration gate the
-coordinator may replace the lookups with direct imports (plan: Integration gate).
+keys, scrubber, logging), C (provider limits), F (backup, CSV export) and the
+reader. The database is opened, and migrated if needed, by the same helper the
+worker uses (`tallyport.worker.wiring.open_app_database`). The tray never calls
+Plaid (rule 5) and never hosts the MCP HTTP server: AI access runs lane I's
+`HttpChild` in its own process (`ui.aiaccess`).
 
 Errors that mean "keys unreadable" (SecretUnavailable and its subclasses, a wrong
 database key) propagate: the tray opens the recovery screen (F31).
@@ -13,89 +14,52 @@ database key) propagate: the tray opens the recovery screen (F31).
 
 from __future__ import annotations
 
-import importlib
 import logging
 import platform
 import sys
-from types import ModuleType
 from typing import Any, Final
 
 import tallyport
+from tallyport.backup.service import SqlBackupService
 from tallyport.branding import Identity
-from tallyport.contracts.provider import PLAID_API_VERSION, Limits
+from tallyport.config.settings_store import DbSettingsStore
+from tallyport.contracts.platform import SecretStore
+from tallyport.contracts.provider import PLAID_API_VERSION, Environment, Limits
+from tallyport.export.csv_export import CsvExporter
 from tallyport.platform.windows import TaskScheduler, WindowsMutex
+from tallyport.providers import direct
+from tallyport.reader import SqlReader, open_reader
+from tallyport.secrets import keys as secret_keys
+from tallyport.secrets import logsetup, scrubber
+from tallyport.storage.userdata import UserDataStore
 from tallyport.ui.csvexport import Exporter
 from tallyport.ui.data import TrayData
 from tallyport.ui.options import sync_startup_setting
 from tallyport.ui.platform import RunKeyStartup
-from tallyport.ui.services import TRIAL_LIMITS, CsvExport, RecoveryKit, Services
+from tallyport.ui.services import CsvExport, RecoveryKit, Services
 from tallyport.ui.workerclient import WorkerClient
+from tallyport.worker import wiring as worker_wiring
 
 log = logging.getLogger(__name__)
 
-PKG: Final = __name__.split(".")[0]  # the top package, never written as a literal
-MODULES: Final = {
-    "wincred": f"{PKG}.secrets.wincred",
-    "dbkey": f"{PKG}.secrets.dbkey",
-    "keys": f"{PKG}.secrets.keys",
-    "scrubber": f"{PKG}.secrets.scrubber",
-    "logsetup": f"{PKG}.secrets.logsetup",
-    "settings": f"{PKG}.config.settings_store",
-    "userdata": f"{PKG}.storage.userdata",
-    "direct": f"{PKG}.providers.direct",
-    "backup": f"{PKG}.backup",
-    "export": f"{PKG}.export",
-    "reader": f"{PKG}.reader",
-}
 PROCESS_NAME: Final = "tray"
 
 
-class ServicesNotWired(Exception):
-    """A lane's module is missing from this build (before the integration gate)."""
-
-
-def module(name: str) -> ModuleType:
-    try:
-        return importlib.import_module(MODULES[name])
-    except ImportError as ex:
-        raise ServicesNotWired(MODULES[name]) from ex
-
-
-def optional(name: str) -> ModuleType | None:
-    try:
-        return module(name)
-    except ServicesNotWired:
-        return None
-
-
 def setup_logging() -> None:  # pragma: no cover (process-wide side effects)
-    """Scrubbed file logging and crash hooks first (rules 4 and 19). Without lane B's
-    module, log nothing rather than log unscrubbed, and give the windowed build
-    harmless streams."""
-    import os
-
-    mod = optional("logsetup")
-    if mod is None:
-        for name in ("stdout", "stderr"):
-            if getattr(sys, name) is None:
-                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
-        logging.getLogger().addHandler(logging.NullHandler())
-        return
-    mod.setup_logging(PROCESS_NAME)
+    """Scrubbed file logging and crash hooks first (rules 4 and 19)."""
+    logsetup.setup_logging(PROCESS_NAME)
 
 
 class KeysAdapter:
     """ui.services.KeyService over lane B's `secrets.keys`."""
 
-    def __init__(self, keys: ModuleType, store: Any, identity: Identity) -> None:
+    def __init__(self, keys: Any, store: SecretStore, identity: Identity) -> None:
         self._k = keys
         self._store = store
         self._identity = identity
         self.min_passphrase_length = int(getattr(keys, "MIN_BACKUP_PASSPHRASE_LENGTH", 12))
 
-    def _env(self, environment: str) -> Any:
-        from tallyport.contracts.provider import Environment
-
+    def _env(self, environment: str) -> Environment:
         return Environment(environment)
 
     def note_typed_secret(self, value: str | None) -> None:
@@ -118,18 +82,13 @@ class KeysAdapter:
 
 
 def limits() -> Limits:
-    direct = optional("direct")
-    if direct is None:
-        return TRIAL_LIMITS
-    try:
-        return Limits(
-            max_connections=int(direct.TRIAL_MAX_CONNECTIONS),
-            slots_returned_on_removal=False,
-            warn_when_remaining=int(direct.RESERVE_WARNING),
-            production_request_is_one_way=True,
-        )
-    except AttributeError, TypeError, ValueError:
-        return TRIAL_LIMITS
+    """The Direct provider's Trial limits (the tray never builds a provider)."""
+    return Limits(
+        max_connections=direct.TRIAL_MAX_CONNECTIONS,
+        slots_returned_on_removal=False,
+        warn_when_remaining=direct.RESERVE_WARNING,
+        production_request_is_one_way=True,
+    )
 
 
 def versions() -> dict[str, str]:
@@ -149,29 +108,25 @@ def versions() -> dict[str, str]:
     return out
 
 
-def secret_store(identity: Identity) -> Any:
-    return module("wincred").WinCredStore(identity)
+def secret_store(identity: Identity) -> SecretStore:
+    return worker_wiring.secret_store(identity)
 
 
 def build_services(
     identity: Identity, local_appdata: str | None = None
 ) -> Services:  # pragma: no cover (real Credential Manager and database)
     store = secret_store(identity)
-    conn = module("dbkey").open_database(
-        identity.database_path(local_appdata), store, identity, create=True
-    )
-    keys_mod = optional("keys")
-    scrub = optional("scrubber")
+    conn = worker_wiring.open_app_database(store, identity, local_appdata)
     backup = backup_service(store, identity, local_appdata)
     worker = WorkerClient(identity, work_dir=identity.data_dir(local_appdata) / "run")
     startup = RunKeyStartup(identity) if getattr(sys, "frozen", False) else None
-    settings = module("settings").DbSettingsStore(conn)
+    settings = DbSettingsStore(conn)
     sync_startup_setting(settings, startup)
     return Services(
         identity=identity,
         data=TrayData(conn),
         settings=settings,
-        user_data=module("userdata").UserDataStore(conn),
+        user_data=UserDataStore(conn),
         worker=worker,
         sync_mutex=WindowsMutex(identity.mutex_sync),
         progress_path=identity.progress_path(local_appdata),
@@ -180,9 +135,9 @@ def build_services(
         limits=limits(),
         scheduler=TaskScheduler(identity),
         secrets=store,
-        keys=KeysAdapter(keys_mod, store, identity) if keys_mod else None,
+        keys=KeysAdapter(secret_keys, store, identity),
         backup=backup,
-        scrubber=scrub.default_scrubber() if scrub else None,
+        scrubber=scrubber.default_scrubber(),
         startup=startup,
         csv=csv_export(store, identity, local_appdata),
         worker_path=worker.command[0] if len(worker.command) == 1 else "",
@@ -198,40 +153,28 @@ def recovery_kit(
     kit = RecoveryKit(identity)
     try:
         store = secret_store(identity)
-        keys_mod = optional("keys")
-        kit.keys = KeysAdapter(keys_mod, store, identity) if keys_mod else None
+        kit.keys = KeysAdapter(secret_keys, store, identity)
     except Exception:
         log.exception("Credential Manager unavailable for recovery")
         return kit
-    try:
-        kit.backup = backup_service(store, identity, local_appdata)
-    except Exception:
-        log.exception("backup service unavailable for recovery")
+    kit.backup = backup_service(store, identity, local_appdata)
     return kit
 
 
 def backup_service(
-    store: Any, identity: Identity, local_appdata: str | None = None
-) -> Any:  # pragma: no cover (real database and Credential Manager)
-    """Lane F's SqlBackupService over the app's database, or None if not built in."""
-    backup_mod = optional("backup")
-    if backup_mod is None or not hasattr(backup_mod, "SqlBackupService"):
-        return None
-    return backup_mod.SqlBackupService(
-        store, ident=identity, db_path=identity.database_path(local_appdata)
-    )
+    store: SecretStore, identity: Identity, local_appdata: str | None = None
+) -> SqlBackupService:
+    """Lane F's SqlBackupService over the app's database."""
+    return SqlBackupService(store, ident=identity, db_path=identity.database_path(local_appdata))
 
 
 def csv_export(
-    store: Any, identity: Identity, local_appdata: str | None = None
-) -> CsvExport | None:  # pragma: no cover (real database and Credential Manager)
+    store: SecretStore, identity: Identity, local_appdata: str | None = None
+) -> CsvExport:
     """Lane F's CsvExporter over a read-only reader opened for each export."""
-    export_mod, reader_mod = optional("export"), optional("reader")
-    if export_mod is None or reader_mod is None:
-        return None
     path = identity.database_path(local_appdata)
 
-    def open_reader() -> Any:
-        return reader_mod.open_reader(store, path=path, ident=identity)
+    def open_db_reader() -> SqlReader:
+        return open_reader(store, path=path, ident=identity)
 
-    return Exporter(open_reader, export_mod.CsvExporter)
+    return Exporter(open_db_reader, CsvExporter)

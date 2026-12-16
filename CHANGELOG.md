@@ -4,6 +4,15 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Integration gate: wiring
+
+- **Worker, tray and CLI** now run on the real pieces through direct imports: `worker/wiring.py` and `ui/wiring.py`. The `ServicesNotWired` stubs are gone.
+- **Database:** the worker and the tray migrate the database on open, after an encrypted pre-migration snapshot.
+- **Link:** the per-install Link `client_user_id` is created on first open.
+- **Backups:** the scheduled backup runs after a sync when it is due.
+- **Remove:** removing a connection records the `/item/remove` request ID and archives the connection. Without "keep data" it purges the connection's accounts, and it deletes the connection's token.
+- **Tests:** an in-process end-to-end test of the real worker wiring (link, sync, remove, Replace, maintenance, uninstall). A live Sandbox test of the same wiring (`-m sandbox`).
+
 ### M6 Backup and export (merged; owner acceptance at the integration gate)
 
 - **Backup:**

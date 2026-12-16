@@ -79,7 +79,6 @@ from tallyport.worker.services import (
     DatabaseInUseError,
     ImportFailedError,
     KeyRotationError,
-    ServicesNotWired,
     WorkerServices,
 )
 from tallyport.worker.timings import StepTimings
@@ -703,7 +702,7 @@ def _log_startup() -> None:
 
 
 def default_services(env: Env) -> WorkerServices:
-    """The real services, wired by the coordinator at the integration gate."""
+    """The real services (`tallyport.worker.wiring`)."""
     from tallyport.worker import wiring
 
     return wiring.build_services(env.identity, env.local_appdata)
@@ -754,9 +753,6 @@ def run(
     except SchemaTooNew:
         log.error("the database is from a newer version")
         outcome = _failure(command, ExitCode.SCHEMA_TOO_NEW, MessageKey.SCHEMA_TOO_NEW)
-    except ServicesNotWired:
-        log.error("worker services are not wired in this build")
-        outcome = _failure(command, ExitCode.INTERNAL, MessageKey.INTERNAL)
     except Exception:
         log.exception("worker command %s crashed", command or "?")
         outcome = _failure(command, ExitCode.INTERNAL, MessageKey.INTERNAL)
@@ -780,7 +776,7 @@ def _finish(outcome: Outcome, status_file: Path | None) -> int:
 INSTALLER_COMMANDS: Final = frozenset(
     {Command.REGISTER_TASK, Command.UNREGISTER_TASK, Command.UNINSTALL_CLEANUP}
 )
-OPEN_FAILURES: Final = (*SECRETS_ERRORS, SchemaTooNew, ServicesNotWired, FileNotFoundError)
+OPEN_FAILURES: Final = (*SECRETS_ERRORS, SchemaTooNew, FileNotFoundError)
 
 
 class RegistryDefaults:
