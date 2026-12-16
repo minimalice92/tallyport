@@ -1,0 +1,260 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Every word the user reads (rule 22; plan: User experience, Plain words).
+
+The UI says "bank connection", never "Item"; "re-login", never "update mode";
+"data as of 9:14 AM", never a raw timestamp. Code everywhere else refers to text
+by key and calls `t(key, **args)`. `{app}` is filled with the display name from
+the branding module, so a rename changes no key and no other file.
+
+Keys come from several places: the worker's status message keys
+(`worker.*`, lane D's MessageKey), progress step and waiting keys (`step.*`,
+`waiting.*`), product status labels (`product.*`), settings (`setting.*`, one per
+user-visible entry in the settings registry), notices (`notice.*`) and the UI's
+own. tests/ui/test_glossary.py checks that every key those sources use exists.
+"""
+
+from __future__ import annotations
+
+import logging
+import string
+from collections.abc import Mapping
+from typing import Final
+
+from tallyport.branding import identity
+
+log = logging.getLogger(__name__)
+
+TEXT: Final[Mapping[str, str]] = {
+    # --- Tray ---------------------------------------------------------------------------
+    "tray.tooltip.ok": "{app} — Up to date · data as of {when}",
+    "tray.tooltip.ok_no_data": "{app} — No bank connected yet",
+    "tray.tooltip.syncing_plain": "{app} — Syncing {percent}%",
+    "tray.tooltip.warning": "{app} — {bank} needs a re-login",
+    "tray.tooltip.warning_many": "{app} — {count} bank connections need attention",
+    "tray.tooltip.stale": "{app} — Data is {age} old",
+    "tray.tooltip.error": "{app} — Sync failed · data as of {when}",
+    "tray.tooltip.paused": "{app} — Syncing paused · data as of {when}",
+    "tray.tooltip.recovery": "{app} — Needs attention: open to fix",
+    "menu.sync_now": "&Sync now",
+    "menu.syncing": "Syncing… {percent}%",
+    "menu.cancel_sync": "&Cancel sync",
+    "menu.relogin": "Re-login to {bank}…",
+    "menu.open": "&Open {app}",
+    "menu.connections": "Co&nnections",
+    "menu.activity": "&Activity",
+    "menu.options": "O&ptions",
+    "menu.help": "&Help",
+    "menu.pause": "&Pause syncing",
+    "menu.pause_hour": "For 1 &hour",
+    "menu.pause_tomorrow": "Until &tomorrow",
+    "menu.pause_forever": "Until I &resume",
+    "menu.resume": "&Resume syncing",
+    "menu.exit": "E&xit",
+    # --- Window -------------------------------------------------------------------------
+    "window.title": "{app}",
+    "tab.general": "General",
+    "tab.connections": "Connections",
+    "tab.activity": "Activity",
+    "tab.options": "Options",
+    "button.ok": "OK",
+    "button.cancel": "Cancel",
+    "button.apply": "&Apply",
+    "button.close": "Close",
+    "button.copy_details": "Copy &details",
+    "button.yes": "&Yes",
+    "button.no": "&No",
+    # --- General tab --------------------------------------------------------------------
+    "general.sync_now": "&Sync now",
+    "general.refresh": "Also ask &banks for the newest data (slower)",
+    "general.refresh_wait": "Asking banks for the newest data is available again in a minute.",
+    "general.cancel": "&Cancel sync",
+    "general.progress": "{percent}% · {phase}",
+    "general.progress_left": "{percent}% · {phase} · about {left} left",
+    "general.synced": "Synced {banks} bank connections, {new} new transactions",
+    "general.cancelled": "Sync cancelled. Banks already synced keep their new data.",
+    "general.failed": "The sync did not finish. See Activity for details.",
+    "general.no_banks": "No bank connected yet. Add one on the Connections tab.",
+    "general.headline_ok": "Everything is up to date.",
+    "general.headline_attention": "{count} bank connection(s) need your attention.",
+    "general.headline_error": "The last sync had a problem. See Activity for details.",
+    "general.headline_stale": "No successful sync in the last 24 hours.",
+    "general.data_as_of": "Data as of {when}",
+    "general.next_at": "Next sync: {when}",
+    "general.next_unknown": "Next sync: not scheduled",
+    "general.paused_until": "Syncing paused until {when}",
+    "general.paused_forever": "Syncing paused until you resume it",
+    "general.last_never": "Last sync: never",
+    "general.last_running": "Last sync: running since {when}",
+    "general.last_ok": "Last sync: {when}, all banks synced",
+    "general.last_partial": "Last sync: {when}, some banks had problems",
+    "general.last_failed": "Last sync: {when}, did not finish",
+    "general.last_needs_user": "Last sync: {when}, a bank needs you",
+    "general.last_cancelled": "Last sync: {when}, cancelled",
+    "general.last_skipped": "Last sync: {when}, skipped",
+    "general.connections_used": "Bank connections used: {used} of {limit}",
+    "general.connections_unlimited": "Bank connections used: {used}",
+    "general.connections_few_left": "Only {left} left. Removing a bank connection does not "
+    "give one back.",
+    "general.connections_none_left": "None left. Removing a bank connection does not give "
+    "one back.",
+    "general.banks": "Banks",
+    "general.col_bank": "Bank",
+    "general.col_health": "Status",
+    "general.col_last_sync": "Last sync",
+    "general.col_progress": "Progress",
+    "phase.plan": "getting ready",
+    "phase.fresh": "new transactions and balances",
+    "phase.detail": "cards, loans, investments and recurring charges",
+    "phase.commit": "saving",
+    "phase.done": "done",
+    "step.item": "checking the connection",
+    "step.accounts": "balances",
+    "step.refresh": "asking the bank for the newest data",
+    "step.transactions": "transactions",
+    "step.liabilities": "cards and loans",
+    "step.holdings": "investments",
+    "step.investments": "investments",
+    "step.investment_transactions": "investment activity",
+    "step.recurring": "recurring charges",
+    "step.other": "working",
+    "waiting.retry": "waiting for Plaid, retry in {seconds} s",
+    "progress.bank_waiting": "{bank}: waiting for Plaid, retry in {seconds} s",
+    "progress.bank_step": "{bank}: {step}",
+    "progress.bank_done": "{bank}: done",
+    "progress.bank_failed": "{bank}: did not finish",
+    "progress.bank_cancelled": "{bank}: cancelled",
+    # --- Time ---------------------------------------------------------------------------
+    "time.never": "never",
+    "time.today_at": "{time}",
+    "time.yesterday_at": "yesterday at {time}",
+    "time.date_at": "{date} at {time}",
+    "time.seconds": "{n} seconds",
+    "time.minute": "1 minute",
+    "time.minutes": "{n} minutes",
+    "time.hour": "1 hour",
+    "time.hours": "{n} hours",
+    "time.day": "1 day",
+    "time.days": "{n} days",
+    # --- Worker results (lane D's MessageKey) --------------------------------------------
+    "worker.skipped_running": "A sync is already running. This one was skipped.",
+    "worker.skipped_paused": "Syncing is paused. Resume it from the tray menu to sync.",
+    "worker.busy": "{app} is busy with a sync. Try again when it finishes.",
+    "worker.link_abandoned": "The bank was not connected. You can try again any time; "
+    "nothing was used up.",
+    "worker.link_failed": "The bank could not be connected. Try again later, or copy the "
+    "details if it keeps happening.",
+    "worker.budget_exhausted": "No bank connections are left on your Plaid plan, so nothing "
+    "was linked.",
+    "worker.secrets_unavailable": "{app} can't read its keys. Open {app} to restore from a "
+    "backup or enter your Plaid keys again.",
+    "worker.schema_too_new": "Your data was saved by a newer version of {app}. Install the "
+    "newest version to open it.",
+    "worker.usage": "{app} hit an internal problem. Copy the details and report it.",
+    "worker.internal_error": "Something went wrong inside {app}. Copy the details and report "
+    "it; your data is safe.",
+    "worker.update_available": "{app} {version} is available.",
+    "worker.up_to_date": "{app} is up to date.",
+    "worker.key_rotated": "The database key was changed. Make a new backup now, so your "
+    "newest backup opens with the new key.",
+    "worker.key_rotation_failed": "The database key could not be changed. Your data is safe "
+    "and still opens with the old key; try again later.",
+    "worker.database_in_use": "Another program is using your data right now. Close it, or "
+    "try again in a minute.",
+    "worker.rebuilt": "Your data was rebuilt from what {app} already had. Nothing was "
+    "downloaded again.",
+    "worker.imported": "Your plaid-sync bank connections were imported. Nothing needs "
+    "linking again.",
+    "worker.import_failed": "The plaid-sync files could not be imported. Check that you "
+    "chose the right settings file and database, then try again.",
+    "worker.task_registered": "Scheduled syncing is set up.",
+    "worker.task_unregistered": "Scheduled syncing is turned off.",
+    "worker.task_failed": "Scheduled syncing could not be changed in Windows Task "
+    "Scheduler. Try again, or reinstall {app} if it keeps failing.",
+    "worker.uninstall_cleanup_done": "Your bank connections were disconnected and {app}'s "
+    "saved keys and scheduled task were removed.",
+    "worker.uninstall_cleanup_partial": "Some of {app}'s bank connections, saved keys or "
+    "its scheduled task could not be removed. Run the uninstaller again, or remove the "
+    "bank connections in the Plaid Dashboard.",
+    "worker.imported_leftovers_not_deleted": "Your plaid-sync bank connections were imported, "
+    "but these old files could not be deleted: {files}. They hold your bank keys in plain "
+    "text: delete them yourself now.",
+    "worker.start_failed": "{app} could not start its sync program. Reinstall {app} if this "
+    "keeps happening.",
+    # --- Errors -------------------------------------------------------------------------
+    "error.title": "{app}",
+    "error.what_to_do": "What to do: {action}",
+    "error.details": "Error code: {code}\nRequest ID: {request_id}",
+    "error.details_code": "Error code: {code}",
+    "error.ITEM_LOGIN_REQUIRED": "{bank} needs you to log in again.",
+    "error.ITEM_LOGIN_REQUIRED.do": "Choose Re-login to {bank} and sign in at your bank.",
+    "error.ITEM_LOCKED": "{bank} has locked access to your account.",
+    "error.ITEM_LOCKED.do": "Unlock your account on the bank's website, then re-login.",
+    "error.USER_SETUP_REQUIRED": "{bank} needs you to finish a step on its website.",
+    "error.USER_SETUP_REQUIRED.do": "Sign in on the bank's website and finish any setup it "
+    "asks for, then re-login.",
+    "error.PASSWORD_RESET_REQUIRED": "{bank} needs you to reset your password.",
+    "error.PASSWORD_RESET_REQUIRED.do": "Reset your password on the bank's website, then re-login.",
+    "error.INVALID_UPDATED_USERNAME": "The re-login to {bank} used a different username.",
+    "error.INVALID_UPDATED_USERNAME.do": "Re-login with the original username, with the same "
+    "capital letters.",
+    "error.ITEM_NOT_FOUND": "The connection to {bank} was removed or its access revoked.",
+    "error.ITEM_NOT_FOUND.do": "Add the bank again from Connections. This uses one of your "
+    "bank connections.",
+    "error.NO_ACCOUNTS": "{bank} no longer shares any open accounts.",
+    "error.NO_ACCOUNTS.do": "Choose Add or remove accounts for {bank}, or disconnect it.",
+    "error.transient": "{bank} could not be reached just now.",
+    "error.transient.do": "Nothing to do: {app} tries again on the next sync.",
+    "error.unknown": "Something unexpected went wrong with {bank}.",
+    "error.unknown.do": "{app} tries again on the next sync. If it keeps happening, copy the "
+    "details and report it.",
+    "health.ok": "Up to date",
+    "health.login_required": "Needs re-login",
+    "health.needs_action": "Needs attention",
+    "health.error": "Sync problem",
+    "health.disconnected": "Disconnected",
+    "health.removed": "Removed",
+    "health.archived": "Replaced",
+    "health.stale": "Not synced for {age}",
+    "health.history_loading": "History still loading",
+    # --- Products -----------------------------------------------------------------------
+    "product.transactions": "Transactions",
+    "product.liabilities": "Cards and loans",
+    "product.investments": "Investments",
+    "product.recurring": "Recurring charges",
+    "product.not_applicable": "{product}: not provided by this bank",
+    "product.not_enabled": "{product}: not available on this plan",
+    "product.not_ready": "{product}: still loading",
+}
+
+_FORMATTER = string.Formatter()
+
+
+def has(key: str) -> bool:
+    return key in TEXT
+
+
+def placeholders(key: str) -> set[str]:
+    """Names a key's text expects (besides `app`)."""
+    return {f for _, f, _, _ in _FORMATTER.parse(TEXT[key]) if f} - {"app"}
+
+
+class _Args(dict[str, object]):
+    def __missing__(self, key: str) -> str:
+        return ""
+
+
+def t(key: str, /, **args: object) -> str:
+    """The text for `key` with its arguments filled in. An unknown key is a bug: it is
+    logged and the key itself is shown rather than crashing the tray."""
+    text = TEXT.get(key)
+    if text is None:
+        log.error("missing glossary key %s", key)
+        return key
+    values = _Args(app=identity().display_name)
+    values.update(args)
+    return _FORMATTER.vformat(text, (), values)
+
+
+def t_or(key: str | None, fallback: str, /, **args: object) -> str:
+    """`t(key)` when the key is known, else `t(fallback)` (keys from other processes)."""
+    return t(key if key and key in TEXT else fallback, **args)
