@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal
 from typing import Any, Final
 
@@ -239,8 +239,17 @@ def register_converter(name: str, fn: Converter) -> None:
     CONVERTERS[name] = fn
 
 
-def check_map(tmap: TableMap) -> None:
-    """Fail early on an unknown converter, a bad path or a duplicated column."""
+# Columns a product module supplies through map_row's `context` rather than from the
+# Plaid object: the Item, and the snapshot date with the account or security a
+# snapshot row belongs to. A TableMap.key column may be one of these instead of a
+# mapped field (snapshot tables key on as_of_date plus account_id or security_id).
+CONTEXT_KEYS: Final = frozenset({"item_id", "as_of_date", "account_id", "security_id"})
+
+
+def check_map(tmap: TableMap, *, context_keys: Collection[str] = ()) -> None:
+    """Fail early on an unknown converter, a bad path, a duplicated column or a key
+    column that is neither mapped nor a context column (CONTEXT_KEYS, plus any the
+    caller names in `context_keys`)."""
     parse_path(tmap.rows_path)
     seen: set[str] = set()
     for f in tmap.fields:
@@ -252,7 +261,8 @@ def check_map(tmap: TableMap) -> None:
         if f.column in seen:
             raise FieldMapError(f"{tmap.table}.{f.column}: mapped twice")
         seen.add(f.column)
-    missing = [k for k in tmap.key if k not in seen]
+    from_context = CONTEXT_KEYS | frozenset(context_keys)
+    missing = [k for k in tmap.key if k not in seen and k not in from_context]
     if missing:
         raise FieldMapError(f"{tmap.table}: key column(s) not mapped: {', '.join(missing)}")
 
