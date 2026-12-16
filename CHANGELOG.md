@@ -4,6 +4,52 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### M6 Backup and export (merged; owner acceptance at the integration gate)
+
+- **Backup:**
+  - Scheduled encrypted backups with folder and retention options.
+  - Each backup holds the database and every bank connection's access token, under keys derived from the backup passphrase (scrypt, SQLCipher).
+  - It is fully verified before it gets its final name.
+  - It refuses to run if any active connection's token is missing.
+- **Restore:**
+  - Checks everything before changing anything.
+  - Works on another PC, including the recovery case.
+  - Refuses newer formats and warns before it drops connections linked after the backup.
+  - Warns when the Plaid keys differ from the ones the backup was made with.
+  - A checked-in format-1 backup proves old backups still restore.
+- **Export:** CSV export of any view with a date range, with exact amounts and spreadsheet formula guarding.
+- **Review R4:** no critical findings. Four important ones were fixed: scrypt parameter bounds, crafted or damaged backup files, backups missing a token, and restore dropping newer connections. The minor findings are fixed too.
+- **Contracts v4:** the installer's worker commands.
+- **Build tools:** cyclonedx-bom added, build-only and owner-approved, for the release SBOM.
+
+### M4 Worker (merged; owner acceptance at the integration gate)
+
+- **Worker:** headless worker with every command (sync, link, relogin, update-accounts, replace, replace-apply, remove, status, check-update, rotate-key, rebuild, import-upstream), exit codes and `--status-file`.
+- **Scheduling:** Task Scheduler registration (00:00, 06:00, 12:00 and 18:00, logon, wake, missed-start catch-up), Pause, a 0 to 5 minute random delay for automatic runs.
+- **One sync at a time:** a named mutex plus a database lock.
+- **Progress:** `progress.json` with per-bank lines and a retry countdown, learned step timings, and Cancel.
+- **Updates:** a daily release check against GitHub (ETag, HTTPS to GitHub only, nothing downloaded).
+
+### M2 Secrets (merged; owner acceptance at the integration gate)
+
+- **Credential Manager:** stores the Plaid keys, access tokens, the database key and the backup passphrase, under `<app-id>/` targets only.
+- **Settings:** a settings store backed by the settings registry.
+- **Log scrubber:** covers every process (record-level scrubbing, crash and unraisable hooks, no stderr output on logging errors).
+- **Database key rotation:** survives a crash at any point.
+- **Review R2:** no critical findings. Three important ones were fixed: unscrubbed logging-error output in console builds, prefixed string values, and the rekey-failure path. The minor findings are fixed too.
+
+### M1 Data layer (merged; owner acceptance at the integration gate)
+
+- **Database:** SQLCipher connection layer with key loading, a migration runner that backs up first, and declarative field maps with drift detection.
+- **Sync writer:** a single writer thread, with each bank's update atomic and the cursor saved in the same transaction.
+- **Replace a connection:** cutover and override carry-over.
+- **Tray-side writes:** a user-data store with resync markers.
+- **Read access:** a read-only reader limited to the views, with the `query`, `describe` and `views` commands.
+- **Rebuild:** `rebuild` re-derives tables from stored Plaid JSON.
+- **Import:** an upstream plaid-sync importer.
+- **Contracts v4:** the installer's worker commands `register-task`, `unregister-task` and `uninstall-cleanup`.
+- **Contracts v2 and v3:** new worker commands, a retry countdown in progress, and a lock now reported as busy rather than as a wrong key.
+
 ### Contracts (frozen, contract version 1)
 
 - **Migration 1:** 28 STRICT tables and 15 views (`v_accounts`, `v_transactions`, `v_pending`, `v_transaction_changes`, `v_resync_markers`, `v_spending`, `v_monthly_by_category`, `v_balances_latest`, `v_balances_history`, `v_card_due`, `v_loans`, `v_recurring`, `v_recurring_history`, `v_holdings_latest`, `v_status`). Every table, view and column has a catalog entry; `docs/schema.md` is generated from it. Money is integer minor units with currency and exponent, views give exact decimal text, accounts are identified by `account_key`, and Replace a connection gives one continuous history.
