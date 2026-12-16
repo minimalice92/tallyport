@@ -4,6 +4,25 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### M6 Backup and export (merged; owner acceptance at the integration gate)
+
+- **Backup:**
+  - Scheduled encrypted backups with folder and retention options.
+  - Each backup holds the database and every bank connection's access token, under keys derived from the backup passphrase (scrypt, SQLCipher).
+  - It is fully verified before it gets its final name.
+  - It refuses to run if any active connection's token is missing.
+- **Restore:**
+  - Checks everything before changing anything.
+  - Works on another PC, including the recovery case.
+  - Refuses newer formats and warns before it drops connections linked after the backup.
+  - Warns when the Plaid keys differ from the ones the backup was made with.
+  - A checked-in format-1 backup proves old backups still restore.
+- **Export:** CSV export of any view with a date range, with exact amounts and spreadsheet formula guarding.
+- **Review R4:** no critical findings. Four important ones were fixed: scrypt parameter bounds, crafted or damaged backup files, backups missing a token, and restore dropping newer connections. The minor findings are fixed too.
+- **Contracts v4:** the installer's worker commands.
+- **Contracts v5:** a `purge-account` worker command for excluded accounts, and restore's `drop_newer_connections` option.
+- **Build tools:** cyclonedx-bom added, build-only and owner-approved, for the release SBOM.
+
 ### M4 Worker (merged; owner acceptance at the integration gate)
 
 - **Worker:** headless worker with every command (sync, link, relogin, update-accounts, replace, replace-apply, remove, status, check-update, rotate-key, rebuild, import-upstream), exit codes and `--status-file`.
