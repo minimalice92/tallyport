@@ -235,13 +235,18 @@ class TrayController:
         return ok
 
     def run_command(
-        self, args: Sequence[str], on_done: Callable[[JobResult], None] | None = None
+        self,
+        args: Sequence[str],
+        on_done: Callable[[JobResult], None] | None = None,
+        *,
+        quiet: bool = False,
     ) -> bool:
-        """Start any worker command; its failure is told in words, then `on_done` runs."""
+        """Start any worker command; its failure is told in words (unless `quiet`: the
+        caller tells), then `on_done` runs."""
 
         def done(result: JobResult) -> None:
             self._after_job(result)
-            msg = job_message(result, self.bank_names())
+            msg = None if quiet else job_message(result, self.bank_names())
             if msg is not None and result.code is not ExitCode.SECRETS_UNAVAILABLE:
                 self.tell(msg)
             if on_done is not None:

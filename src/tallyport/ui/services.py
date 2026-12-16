@@ -52,6 +52,14 @@ class KeyService(Protocol):
     def save_backup_passphrase(self, passphrase: str) -> None: ...
 
 
+@runtime_checkable
+class StartupEntry(Protocol):
+    """Start with Windows (F15): the per-user Run entry the installer also writes."""
+
+    def enabled(self) -> bool: ...
+    def set(self, enabled: bool) -> None: ...
+
+
 @dataclass
 class Services:
     identity: Identity
@@ -70,6 +78,7 @@ class Services:
     keys: KeyService | None = None
     backup: BackupService | None = None
     scrubber: Scrubber | None = None
+    startup: StartupEntry | None = None
     worker_path: str = ""
     versions: dict[str, str] = field(default_factory=dict)
     close: Callable[[], None] = lambda: None

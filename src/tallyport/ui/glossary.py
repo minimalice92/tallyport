@@ -200,6 +200,155 @@ TEXT: Final[Mapping[str, str]] = {
     "notice.schema_drift": "Plaid added new data fields. {app} keeps them and may show them "
     "after an update.",
     "notice.info": "{bank}",
+    # --- Options tab --------------------------------------------------------------------
+    "options.group.schedule": "Schedule",
+    "options.group.startup": "Startup and window",
+    "options.group.notify": "Notifications",
+    "options.group.backup": "Backup",
+    "options.group.export": "Export",
+    "options.group.advanced": "Advanced",
+    "options.group.ai": "AI access",
+    "options.restore_defaults": "&Restore defaults",
+    "options.export": "E&xport settings…",
+    "options.import": "&Import settings…",
+    "options.browse": "&Browse…",
+    "options.needs_action": "Bank connections that need you (always on)",
+    "options.needs_action.help": "Re-login and other problems only you can fix are always shown.",
+    "options.bad_number": "{setting}: enter a whole number.",
+    "options.bad_value": "{setting}: choose one of the listed values.",
+    "options.out_of_range": "{setting}: enter a number from {low} to {high}.",
+    "options.bad_times": "Sync times: enter times like 06:00, 18:00 (24-hour clock), "
+    "separated by commas.",
+    "options.schedule_failed": "The new sync times could not be saved in Windows Task "
+    "Scheduler. Try again, or reinstall {app} if it keeps failing.",
+    "options.startup_failed": "Start with Windows could not be changed. Try again later.",
+    "options.import_failed": "That file is not a settings file exported by {app}.",
+    "options.imported": "Settings imported.",
+    "options.imported_skipped": "Settings imported. These could not be used and kept their "
+    "old values: {keys}.",
+    "options.exported": "Settings saved to {path}. The file holds no keys or passwords.",
+    "options.no_preview": "No features are in preview right now.",
+    "options.preview_feature": "{name}",
+    "setting.plaid.environment": "Plaid environment",
+    "setting.plaid.environment.help": "Sandbox for testing; Production only with your own "
+    "Production keys.",
+    "setting.schedule.times": "Sync &times",
+    "setting.schedule.times.help": "24-hour times, separated by commas. Missed times run as "
+    "soon as the PC is on.",
+    "setting.schedule.at_logon": "Sync when I sign &in",
+    "setting.schedule.at_logon.help": "Brings data up to date each time you sign in to Windows.",
+    "setting.schedule.after_wake": "Sync after &sleep",
+    "setting.schedule.after_wake.help": "Brings data up to date when the PC wakes up.",
+    "setting.schedule.paused_until": "Syncing paused",
+    "setting.schedule.paused_until.help": "Pause and resume syncing from the tray menu.",
+    "setting.startup.with_windows": "Start with &Windows",
+    "setting.startup.with_windows.help": "Shows the tray icon when you sign in. Syncs run on "
+    "schedule either way.",
+    "setting.startup.close_to_tray": "&Close to tray",
+    "setting.startup.close_to_tray.help": "Closing the window keeps {app} in the tray. Use "
+    "Exit in the tray menu to quit.",
+    "setting.notify.errors": "Sync &errors",
+    "setting.notify.errors.help": "A notification when a bank can't be synced.",
+    "setting.notify.recurring": "New or changed &recurring charges",
+    "setting.notify.recurring.help": "A notification when a subscription or bill is new or "
+    "changes its price or date.",
+    "setting.notify.weekly_summary": "&Weekly summary",
+    "setting.notify.weekly_summary.help": "Once a week: how many new transactions arrived.",
+    "setting.backup.folder": "Backup &folder",
+    "setting.backup.folder.help": "Choose a folder on another drive or a synced cloud folder "
+    "if you can.",
+    "setting.backup.schedule": "Back up a&utomatically",
+    "setting.backup.schedule.help": "Each backup holds your data and your bank connections, "
+    "encrypted with your backup passphrase.",
+    "setting.backup.schedule.daily": "Every day",
+    "setting.backup.schedule.weekly": "Every week",
+    "setting.backup.schedule.off": "Never",
+    "setting.backup.keep": "Backups to &keep",
+    "setting.backup.keep.help": "Older ones are deleted; the newest good backup is always kept.",
+    "setting.export.folder": "CSV export f&older",
+    "setting.export.folder.help": "Empty means your Documents folder.",
+    "setting.export.default_range_days": "Default date &range (days)",
+    "setting.export.default_range_days.help": "How far back a CSV export reaches unless you "
+    "choose dates.",
+    "setting.advanced.log_level": "&Log detail",
+    "setting.advanced.log_level.help": "More detail helps with bug reports. Logs never hold "
+    "keys or account numbers.",
+    "setting.advanced.log_level.debug": "Everything (for bug reports)",
+    "setting.advanced.log_level.info": "Normal",
+    "setting.advanced.log_level.warning": "Warnings and errors",
+    "setting.advanced.log_level.error": "Errors only",
+    "setting.advanced.preview_features": "Features in &preview",
+    "setting.advanced.preview_features.help": "New features that are still being tried out. "
+    "All are off until you turn them on.",
+    "setting.ai.enabled": "Let AI apps read my data (&MCP)",
+    "setting.ai.enabled.help": "Read-only. AI apps on this PC can answer questions about "
+    "your money; they can never change anything.",
+    "setting.ai.hidden_groups": "&Groups AI apps can't see",
+    "setting.ai.hidden_groups.help": "Accounts in these groups are left out of every answer. "
+    "Separate names with commas.",
+    "setting.ai.allow_sql": "Allow &SQL queries",
+    "setting.ai.allow_sql.help": "Lets an AI app write its own read-only queries over the views.",
+    "setting.ai.http_enabled": "Local &web connection for AI apps",
+    "setting.ai.http_enabled.help": "For apps that connect by address, such as Open WebUI. "
+    "A token is always required.",
+    "setting.ai.http_port": "&Port",
+    "setting.ai.http_port.help": "If it is taken, the next free port is used.",
+    "setting.ai.allow_other_devices": "Allow other &devices",
+    "setting.ai.allow_other_devices.help": "Lets other computers on your network connect, "
+    "still with the token. Leave off unless you need it.",
+    "advanced.open_data": "Open &data folder",
+    "advanced.rotate_key": "Change database &key…",
+    "advanced.rotate_key_confirm": "Change the key that encrypts your data? This takes a "
+    "moment. Make a new backup afterwards.",
+    "advanced.plaid_keys": "Plaid &keys…",
+    "advanced.import": "Import from &plaid-sync…",
+    "advanced.import_ini": "Choose your plaid-sync settings file (.ini)",
+    "advanced.import_db": "Choose your plaid-sync database",
+    "advanced.import_delete": "After importing, securely delete the old plaid-sync files, "
+    "which hold your bank keys in plain text?",
+    "backup.now": "Back up &now",
+    "backup.restore": "Res&tore…",
+    "backup.change_passphrase": "Change backup &passphrase…",
+    "backup.done": "Backup saved: {path}",
+    "backup.failed": "The backup could not be made. Check that the backup folder exists and "
+    "has free space, then try again.",
+    "backup.no_folder": "Choose a backup folder first.",
+    "backup.unavailable": "Backups are not available in this build.",
+    # --- Secrets: Plaid keys, backup passphrase, restore ---------------------------------
+    "keys.title": "Plaid keys",
+    "keys.intro": "Enter the client ID and secret from the Keys page of your Plaid "
+    "Dashboard. They are kept only in Windows Credential Manager.",
+    "keys.warning": 'Never click "Get production access" in the Plaid Dashboard: it ends '
+    "the free Trial for good.",
+    "keys.client_id": "&Client ID:",
+    "keys.secret": "&Secret:",
+    "keys.environment": "&Environment:",
+    "keys.env.sandbox": "Sandbox (test data)",
+    "keys.env.production": "Production (your real banks)",
+    "keys.need_client_id": "Enter the client ID.",
+    "keys.need_secret": "Enter the secret.",
+    "keys.bad_environment": "Choose Sandbox or Production.",
+    "keys.save_failed": "The keys could not be saved in Windows Credential Manager. Try "
+    "again, or restart Windows if it keeps failing.",
+    "passphrase.title": "Backup passphrase",
+    "passphrase.intro": "Backups are encrypted with this passphrase. You need it to restore "
+    "on another PC. If every key and this passphrase are lost, the data is gone.",
+    "passphrase.new": "&Passphrase (at least {n} characters):",
+    "passphrase.confirm": "&Type it again:",
+    "passphrase.too_short": "Use at least {n} characters.",
+    "passphrase.mismatch": "The two passphrases are different.",
+    "passphrase.save_failed": "The passphrase could not be saved in Windows Credential "
+    "Manager. Try again.",
+    "restore.title": "Restore from a backup",
+    "restore.intro": "Choose a backup and enter its passphrase. Your data and every bank "
+    "connection come back; nothing needs linking again.",
+    "restore.file": "&Backup file:",
+    "restore.passphrase": "&Passphrase:",
+    "restore.need_file": "Choose a backup file.",
+    "restore.need_passphrase": "Enter the backup's passphrase.",
+    "restore.failed": "The backup could not be restored. Check the passphrase and that the "
+    "file is a {app} backup, then try again.",
+    "restore.done": "Restored. Your bank connections are back.",
     "phase.plan": "getting ready",
     "phase.fresh": "new transactions and balances",
     "phase.detail": "cards, loans, investments and recurring charges",
