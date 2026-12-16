@@ -19,6 +19,7 @@ from tallyport.ui.glossary import t
 from tallyport.ui.wxui.dialogs import confirm, show_message
 
 log = logging.getLogger(__name__)
+WX: Any = wx
 
 
 class AssignDialog(wx.Dialog):  # pragma: no cover (needs a display)
@@ -123,6 +124,49 @@ def ask_disconnect(parent: Any, bank: str) -> bool | None:  # pragma: no cover
         dlg.Destroy()
 
 
+class MatchDialog(wx.Dialog):  # pragma: no cover (needs a display)
+    """Confirm which new account carries on each old account's history (F38). OK only:
+    the new connection already exists, so the replacement is always applied."""
+
+    def __init__(self, parent: Any, m: model.ReplaceModel) -> None:
+        super().__init__(parent, title=t("replace.title"), style=wx.CAPTION | wx.RESIZE_BORDER)
+        self.m = m
+        gap = self.FromDIP(8)
+        root = wx.BoxSizer(wx.VERTICAL)
+        intro = wx.StaticText(self, label=t("replace.intro"))
+        intro.Wrap(self.FromDIP(480))
+        root.Add(intro, 0, wx.ALL, gap)
+        grid = wx.FlexGridSizer(cols=2, vgap=gap, hgap=gap)
+        grid.AddGrowableCol(1, 1)
+        grid.Add(wx.StaticText(self, label=t("replace.col_old")))
+        grid.Add(wx.StaticText(self, label=t("replace.col_new")))
+        self.choices: list[Any] = []
+        for row in m.rows:
+            grid.Add(wx.StaticText(self, label=row.old_label), 0, wx.ALIGN_CENTER_VERTICAL)
+            choice = WX.Choice(self, choices=m.choice_labels())
+            choice.SetSelection(m.selection(row))
+            choice.SetName(row.old_label)
+            grid.Add(choice, 1, wx.EXPAND)
+            self.choices.append(choice)
+        root.Add(grid, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, gap)
+        ok = wx.Button(self, wx.ID_OK, t("button.ok"))
+        ok.SetDefault()
+        ok.Bind(wx.EVT_BUTTON, self._on_ok)
+        root.Add(ok, 0, wx.ALIGN_RIGHT | wx.ALL, gap)
+        self.SetEscapeId(wx.ID_NONE)
+        self.SetSizerAndFit(root)
+        self.CentreOnParent()
+
+    def _on_ok(self, _e: wx.CommandEvent) -> None:
+        for i, choice in enumerate(self.choices):
+            self.m.choose(i, choice.GetSelection())
+        problems = self.m.problems()
+        if problems:
+            show_message(self, UserMessage(problems[0], "", is_error=False))
+            return
+        self.EndModal(wx.ID_OK)
+
+
 class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
     tab = "connections"
 
@@ -131,6 +175,7 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         self.c = controller
         self.nodes: list[BankNode] = []
         self.link = LinkFlow(self._start, self._sync, self.open_assign)
+        self.replacing = model.ReplaceFlow(controller, self.open_matches)
         controller.on_job_done.append(self._job_done)
         gap = self.FromDIP(6)
         self.tree = dv.TreeListCtrl(self, style=dv.TL_SINGLE)
@@ -148,6 +193,7 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
             ("group", self._on_group),
             ("rename_group", self._on_rename_group),
             ("include", self._on_include),
+            ("replace", self._on_replace),
             ("disconnect", self._on_disconnect),
         ):
             b = wx.Button(self, label=t(f"connections.{key}"))
@@ -210,6 +256,7 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         if acc is not None:
             key = "connections.exclude" if acc.account.included else "connections.include"
             self.buttons["include"].SetLabel(t(key))
+        self.buttons["replace"].Enable(BankAction.REPLACE in acts and not busy)
         self.buttons["disconnect"].Enable(BankAction.DISCONNECT in acts)
 
     # --- worker-backed actions -----------------------------------------------------------
@@ -238,6 +285,30 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
             return
         if confirm(self, model.add_bank_confirmation(b)) and self.link.begin():
             show_message(self, UserMessage(t("connections.waiting_link"), "", is_error=False))
+
+    def _on_replace(self, _e: wx.CommandEvent) -> None:
+        bank, _ = self._selected()
+        if bank is None or self.c.busy():
+            return
+        b = model.budget(self.c.status, self.c.s.limits)
+        if b.exhausted:
+            show_message(self, UserMessage(t("connections.budget_none"), "", is_error=False))
+            return
+        text = model.add_bank_confirmation(b, replacing=bank.bank.name)
+        if confirm(self, text) and self.replacing.begin(bank.bank.connection_id):
+            show_message(self, UserMessage(t("connections.waiting_link"), "", is_error=False))
+
+    def open_matches(self, m: model.ReplaceModel) -> None:
+        dlg = MatchDialog(self.GetTopLevelParent(), m)
+        try:
+            dlg.ShowModal()
+        finally:
+            dlg.Destroy()
+        self.replacing.apply(m, self._replaced)
+
+    def _replaced(self, result: Any) -> None:
+        if result.ok:
+            self.c.sync_now(trigger=Trigger.LINK)
 
     def _on_relogin(self, _e: wx.CommandEvent) -> None:
         bank, _ = self._selected()
