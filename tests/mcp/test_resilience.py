@@ -167,3 +167,27 @@ def test_concurrent_http_clients(master_db: Path) -> None:
     finally:
         host.stop()
     assert failures == []
+
+
+def test_hostile_json_keeps_both_sessions_alive(master_db: Path) -> None:
+    store = fixture_store()
+    server = build_server(reader_opener(store, path=master_db), clock=lambda: NOW)
+    nested = b"[" * 200_000
+    surrogate = b'{"jsonrpc":"2.0","id":1,"method":"\\ud800"}'
+    out = io.BytesIO()
+    stdio.serve(server, io.BytesIO(b"\n".join([nested, surrogate, rpc(2, "ping")]) + b"\n"), out)
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [r.get("error", {}).get("code") for r in replies] == [
+        protocol.PARSE_ERROR,
+        protocol.METHOD_NOT_FOUND,
+        None,
+    ]
+    host = mcp_http.HttpHost(server, store, port=0)
+    port = host.start()
+    try:
+        for body in (nested, surrogate):
+            status, raw = post(host, port, body)
+            assert status == 200 and "error" in json.loads(raw)
+        assert json.loads(post(host, port, rpc(3, "ping"))[1])["result"] == {}
+    finally:
+        host.stop()
