@@ -3,7 +3,7 @@
 
     python packaging/build.py generate              # generated files only
     python packaging/build.py exes [--roles worker] [--entry worker=pkg.mod:main]
-    python packaging/build.py installer [--iscc PATH] [--credhelper PATH]
+    python packaging/build.py installer [--iscc PATH] [--credhelper-dir DIR]
     python packaging/build.py info installer-name   # e.g. for the release workflow
 
 Output: `dist/bin/` holds the executables with LICENSE, NOTICE and
@@ -28,8 +28,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_info as bi
 
 BIN_DIR = bi.DIST_DIR / "bin"
-CREDHELPER_DEFAULT = bi.ROOT / "build" / "credhelper" / "credhelper.dll"
+# native/credhelper/build.ps1 writes <dir>/x86/credhelper.dll and <dir>/x64/credhelper.dll.
+CREDHELPER_DIR = bi.ROOT / "build" / "credhelper"
+CREDHELPER_ARCHES = ("x86", "x64")
 ISS_SCRIPT = bi.ROOT / "installer" / "setup.iss"
+# Path defines generate_installer_inputs adds to build_info.iss_defines.
+INSTALLER_PATHS = (
+    "RepoRoot",
+    "BinDir",
+    "OutputDir",
+    "LicensePage",
+    "CredhelperX86",
+    "CredhelperX64",
+    "IconApp",
+    "WizardSmall55",
+    "WizardSmall110",
+)
 ISCC_CANDIDATES = (
     Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")),
     Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")),
@@ -52,23 +66,31 @@ def generate_role(role: bi.Role, entry: tuple[str, str] | None = None) -> Path:
     return spec
 
 
-def generate_installer_inputs(credhelper: Path) -> Path:
+def generate_installer_inputs(
+    credhelper_dir: Path,
+    *,
+    bin_dir: Path = BIN_DIR,
+    out_dir: Path = bi.DIST_DIR,
+    build_dir: Path = bi.BUILD_DIR,
+) -> Path:
     """Write the license page text and the Inno Setup defines; returns the defines."""
     ident, version = bi.current()
-    bi.BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    license_page = bi.BUILD_DIR / "license.txt"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    license_page = build_dir / "license.txt"
     license_page.write_text(bi.license_page_text(), encoding="utf-8")
-    defines = bi.BUILD_DIR / "defines.iss"
+    defines = build_dir / "defines.iss"
     paths = {
         "RepoRoot": bi.ROOT,
-        "BinDir": BIN_DIR,
-        "OutputDir": bi.DIST_DIR,
+        "BinDir": bin_dir,
+        "OutputDir": out_dir,
         "LicensePage": license_page,
-        "CredhelperDll": credhelper,
+        "CredhelperX86": credhelper_dir / "x86" / "credhelper.dll",
+        "CredhelperX64": credhelper_dir / "x64" / "credhelper.dll",
         "IconApp": bi.ICON_APP,
         "WizardSmall55": bi.ROOT / bi.branding.ASSETS_ICONS / "wizard-small-55.bmp",
         "WizardSmall110": bi.ROOT / bi.branding.ASSETS_ICONS / "wizard-small-110.bmp",
     }
+    assert tuple(paths) == INSTALLER_PATHS
     # Inno Setup reads .iss includes as UTF-8 when they carry a BOM.
     defines.write_text(bi.render_iss_defines(ident, version, paths), encoding="utf-8-sig")
     return defines
@@ -95,7 +117,8 @@ def build_exes(roles: Sequence[bi.Role], entries: dict[str, tuple[str, str]]) ->
         shutil.copy2(bi.ROOT / name, BIN_DIR / name)
 
 
-def find_iscc(explicit: str | None) -> Path:
+def iscc_path(explicit: str | None = None) -> Path | None:
+    """ISCC.exe: the one named, on PATH, or the newest Inno Setup install found."""
     if explicit:
         return Path(explicit)
     found = shutil.which("ISCC")
@@ -104,21 +127,33 @@ def find_iscc(explicit: str | None) -> Path:
     for base in ISCC_CANDIDATES:
         for candidate in sorted(base.glob("Inno Setup */ISCC.exe"), reverse=True):
             return candidate
-    raise SystemExit("ISCC.exe (Inno Setup) not found; pass --iscc")
+    return None
 
 
-def build_installer(iscc: Path, credhelper: Path) -> Path:
-    if not credhelper.is_file():
-        raise SystemExit(f"credhelper.dll not found at {credhelper}; build native/credhelper")
-    defines = generate_installer_inputs(credhelper)
-    cmd = [str(iscc), "/Q", f"/DDefinesFile={defines}", str(ISS_SCRIPT)]
-    if os.environ.get("SIGNTOOL_COMMAND"):
-        # The release workflow sets this only when signing secrets exist.
-        cmd.insert(1, f"/Ssigntool={os.environ['SIGNTOOL_COMMAND']}")
-        cmd.insert(2, "/DUseSignTool")
-    subprocess.run(cmd, check=True, cwd=bi.ROOT)  # noqa: S603
+def find_iscc(explicit: str | None) -> Path:
+    found = iscc_path(explicit)
+    if found is None:
+        raise SystemExit("ISCC.exe (Inno Setup) not found; pass --iscc")
+    return found
+
+
+def build_installer(iscc: Path, credhelper_dir: Path) -> Path:
+    for arch in CREDHELPER_ARCHES:
+        dll = credhelper_dir / arch / "credhelper.dll"
+        if not dll.is_file():
+            raise SystemExit(f"{dll} not found; run native/credhelper/build.ps1")
+    compile_installer(iscc, generate_installer_inputs(credhelper_dir))
     ident, version = bi.current()
     return bi.DIST_DIR / f"{bi.installer_basename(ident, version)}.exe"
+
+
+def compile_installer(iscc: Path, defines: Path) -> None:
+    cmd = [str(iscc), "/Q", f"/DDefinesFile={defines}", str(ISS_SCRIPT)]
+    signtool = os.environ.get("SIGNTOOL_COMMAND")
+    if signtool:
+        # The release workflow sets this only when signing secrets exist.
+        cmd[1:1] = [f"/Ssigntool={signtool}", "/DUseSignTool"]
+    subprocess.run(cmd, check=True, cwd=bi.ROOT)  # noqa: S603
 
 
 def _parse_entry(text: str) -> tuple[str, tuple[str, str]]:
@@ -144,7 +179,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     inst = sub.add_parser("installer", help="compile the Inno Setup installer")
     inst.add_argument("--iscc")
-    inst.add_argument("--credhelper", default=str(CREDHELPER_DEFAULT))
+    inst.add_argument("--credhelper-dir", default=str(CREDHELPER_DIR))
     info = sub.add_parser("info", help="print a build value")
     info.add_argument("field", choices=["installer-name", "version", "app-id"])
     args = parser.parse_args(argv)
@@ -152,7 +187,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "generate":
         for role in bi.ROLES:
             generate_role(role)
-        generate_installer_inputs(CREDHELPER_DEFAULT)
+        generate_installer_inputs(CREDHELPER_DIR)
     elif args.command == "exes":
         keys = [k.strip() for k in args.roles.split(",") if k.strip()]
         unknown = [k for k in keys if k not in bi.ROLE_BY_KEY]
@@ -160,7 +195,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(f"unknown roles: {', '.join(unknown)}")
         build_exes([bi.ROLE_BY_KEY[k] for k in keys], dict(args.entry))
     elif args.command == "installer":
-        out = build_installer(find_iscc(args.iscc), Path(args.credhelper))
+        out = build_installer(find_iscc(args.iscc), Path(args.credhelper_dir))
         print(out)
     else:
         ident, version = bi.current()

@@ -159,7 +159,7 @@ def open_reader(
 ) -> SqlReader:
     """Open the app's database read-only with the key from the secret store.
 
-    Raises what storage.db.open_database raises (KeyMissing, SecretUnavailable,
+    Raises what storage.db.open_database raises (DatabaseKeyMissing, SecretUnavailable,
     WrongKeyError, FileNotFoundError); callers say "open the app" for all of them."""
     conn = open_database(store, path=path, ident=ident, read_only=True)
     conn.execute("PRAGMA query_only = ON")
