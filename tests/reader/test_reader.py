@@ -185,3 +185,47 @@ def test_write_rows_cells() -> None:
     assert out.getvalue() == ""
     with pytest.raises(TypeError):
         cli._json_default(dt.date(2026, 1, 1))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH x AS (SELECT * FROM accounts) SELECT * FROM x",
+        "WITH x AS (SELECT key, value FROM settings) SELECT * FROM x",
+        "WITH x AS (SELECT * FROM accounts), y AS (SELECT * FROM x) SELECT * FROM y",
+        "WITH y AS (WITH x AS (SELECT name FROM accounts) SELECT * FROM x) SELECT * FROM y",
+        "WITH x AS (SELECT account_key FROM v_accounts UNION SELECT account_key FROM accounts)"
+        " SELECT * FROM x",
+        "SELECT * FROM (SELECT name FROM accounts)",
+        "SELECT account_key FROM v_accounts UNION SELECT account_key FROM accounts",
+        "SELECT * FROM v_accounts WHERE account_key IN (SELECT account_key FROM account_keys)",
+        "WITH x AS (SELECT * FROM sqlite_master) SELECT * FROM x",
+        "SELECT count(*) FROM sqlite_master",
+        # a CTE named like a view's own CTE can't borrow the view's permission
+        "WITH h AS (SELECT * FROM items) SELECT * FROM h",
+        'WITH "acct" AS (SELECT * FROM accounts) SELECT * FROM "acct"',
+    ],
+)
+def test_ctes_and_subqueries_cannot_reach_tables(reader: SqlReader, sql: str) -> None:
+    with pytest.raises(NotAllowed):
+        list(reader.query(sql))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH x AS (SELECT * FROM v_accounts) SELECT COUNT(*) AS n FROM x",
+        "WITH x AS (SELECT * FROM v_accounts), y AS (SELECT * FROM x) SELECT COUNT(*) AS n FROM y",
+        "WITH y AS (WITH x AS (SELECT * FROM v_status) SELECT * FROM x)"
+        " SELECT COUNT(*) AS n FROM y",
+        "WITH x AS (SELECT s.scope FROM v_status s JOIN v_accounts a ON 1)"
+        " SELECT COUNT(*) AS n FROM x",
+        "WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r"
+        " WHERE i < (SELECT COUNT(*) FROM v_accounts)) SELECT COUNT(*) AS n FROM r",
+        "SELECT COUNT(*) AS n FROM (SELECT * FROM v_spending UNION ALL SELECT * FROM v_spending)",
+        "SELECT 'h' AS n -- a comment naming h is fine",
+    ],
+)
+def test_ctes_over_views_are_allowed(reader: SqlReader, sql: str) -> None:
+    rows = list(reader.query(sql))
+    assert len(rows) == 1 and rows[0]["n"] is not None
