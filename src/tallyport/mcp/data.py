@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -27,7 +28,7 @@ from typing import Any, Final
 from tallyport.branding import Identity, identity
 from tallyport.config.settings_store import DbSettingsStore
 from tallyport.contracts.platform import SecretUnavailable
-from tallyport.reader import NotAllowed, ReaderError, SqlReader
+from tallyport.reader import NotAllowed, QueryTimeout, ReaderError, SqlReader
 from tallyport.storage import migrations
 from tallyport.storage.cipher import DatabaseBusy, WrongKeyError
 from tallyport.storage.db import Conn
@@ -51,7 +52,11 @@ _SCHEMA_NAMES: Final = frozenset({"main", "temp", "temporary"})
 # (so a huge value such as zeroblob(5e8) is never built), and SQLite's heap is capped.
 USER_SQL_MAX_COLUMNS: Final = 100
 USER_SQL_CELL_CHARS: Final = 500
+USER_SQL_RESULT_CHARS: Final = 8000
 HEAP_LIMIT_BYTES: Final = 256 * 1024 * 1024
+# Off unless a dedicated MCP process turns it on (cli `mcp` and `mcp-http`): the cap is
+# process-wide, so it must never be set in the tray or the worker.
+_heap_cap_enabled = False
 
 ReaderOpener = Callable[[], SqlReader]
 
@@ -229,10 +234,51 @@ class GuardedReader(SqlReader):
         cols = ", ".join(f"c{i}" for i in range(len(names)))
         cells = ", ".join(f"substr(c{i}, 1, {USER_SQL_CELL_CHARS})" for i in range(len(names)))
         wrapped = f"WITH u({cols}) AS (\n{sql}\n) SELECT {cells} FROM u LIMIT ? OFFSET ?"  # noqa: S608
-        rows = [
-            list(r.values()) for r in self.query(wrapped, [limit + 1, offset], timeout_s=timeout_s)
-        ]
-        return names, rows[:limit], len(rows) > limit
+        return names, *self._fetch_bounded(wrapped, [limit + 1, offset], limit, timeout_s)
+
+    def _fetch_bounded(
+        self, sql: str, params: list[Any], limit: int, timeout_s: float
+    ) -> tuple[list[list[Any]], bool]:
+        """Rows one at a time, under the authorizer and the time limit, until `limit`
+        rows or USER_SQL_RESULT_CHARS of cell text (more could never be shown)."""
+        deadline = time.monotonic() + timeout_s
+        timed_out = False
+
+        def progress() -> int:
+            nonlocal timed_out
+            if time.monotonic() > deadline:
+                timed_out = True
+                return 1
+            return 0
+
+        rows: list[list[Any]] = []
+        size = 0
+        more = False
+        self.conn.set_authorizer(self._authorize)
+        self.conn.set_progress_handler(progress, 1000)
+        try:
+            cur = self.conn.execute(sql, params)
+            while True:
+                row = cur.fetchone()
+                if row is None:
+                    break
+                if len(rows) >= limit or size > USER_SQL_RESULT_CHARS:
+                    more = True
+                    break
+                rows.append(list(row))
+                size += sum(len(str(v)) for v in row if v is not None)
+            cur.close()
+        except Exception as ex:
+            if timed_out:
+                raise QueryTimeout(f"the query took longer than {timeout_s:g} s") from None
+            text = str(ex)
+            if "not authorized" in text or "prohibited" in text:
+                raise NotAllowed("only reading views is allowed") from None
+            raise ReaderError(f"query failed: {text[:200]}") from None
+        finally:
+            self.conn.set_progress_handler(None, 0)
+            self.conn.set_authorizer(None)
+        return rows, more
 
     def check_user_sql(self, sql: str) -> None:
         """Refuse SQL that names anything but views and its own CTEs.
@@ -318,6 +364,19 @@ def open_base(opener: ReaderOpener, ident: Identity) -> SqlReader:
         raise _needs_app(ident) from None
 
 
+def enable_heap_cap() -> None:
+    """Cap SQLite's heap for the rest of this process, from the next session on. Call
+    only at the start of a process that does nothing but serve MCP (the CLI's `mcp`
+    and `mcp-http`): hard_heap_limit is per process, so in the tray it would make the
+    app's own database work fail under a heavy AI query."""
+    global _heap_cap_enabled
+    _heap_cap_enabled = True
+
+
+def heap_cap_enabled() -> bool:
+    return _heap_cap_enabled
+
+
 def limit_heap(conn: Conn) -> None:
     """Cap SQLite's heap. hard_heap_limit is per process (and per SQLite library:
     SQLCipher's copy, not the standard sqlite3 module); it is only ever lowered."""
@@ -333,7 +392,8 @@ def session(opener: ReaderOpener, *, ident: Identity | None = None) -> Iterator[
     base = open_base(opener, ident)
     try:
         try:
-            limit_heap(base.conn)
+            if _heap_cap_enabled:
+                limit_heap(base.conn)
             version = migrations.current_version(base.conn)
             settings = read_ai_settings(base.conn)
         except Exception as ex:
