@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from tallyport.branding import Identity
 from tallyport.contracts.platform import NamedMutex, Scheduler, SecretStore
@@ -50,6 +50,11 @@ class KeyService(Protocol):
     def save_plaid_keys(self, environment: str, client_id: str, secret: str) -> None: ...
     def has_backup_passphrase(self) -> bool: ...
     def save_backup_passphrase(self, passphrase: str) -> None: ...
+
+
+class CsvExport(Protocol):
+    def views(self) -> list[str]: ...
+    def run(self, req: Any) -> Any: ...
 
 
 @runtime_checkable
@@ -101,6 +106,7 @@ class Services:
     backup: BackupService | None = None
     scrubber: Scrubber | None = None
     startup: StartupEntry | None = None
+    csv: CsvExport | None = None  # Export to CSV (F10), through a read-only reader
     worker_path: str = ""
     versions: dict[str, str] = field(default_factory=dict)
     close: Callable[[], None] = lambda: None

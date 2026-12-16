@@ -126,6 +126,8 @@ class OptionsPage(wx.ScrolledWindow):  # pragma: no cover (needs a display)
                 (t("backup.restore"), self._restore_backup),
                 (t("backup.change_passphrase"), self._passphrase),
             ]
+        if group is Group.EXPORT and self.c.s.csv is not None:
+            return [(t("export.button"), self._export_csv)]
         if group is Group.ADVANCED:
             return [
                 (t("advanced.open_data"), self._open_data),
@@ -292,6 +294,11 @@ class OptionsPage(wx.ScrolledWindow):  # pragma: no cover (needs a display)
             return
         if self.c.on_restore is not None and confirm(self, t("restore.restart")):
             self.c.on_restore()  # closes the data, restores, starts again
+
+    def _export_csv(self, _e: Any) -> None:
+        from tallyport.ui.wxui.export import ExportDialog
+
+        run_dialog(ExportDialog(self, self.c.s))
 
     def _passphrase(self, _e: Any) -> None:
         run_dialog(PassphraseDialog(self, self.c.s))
