@@ -1,11 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared pieces for product modules: clock, lookups, due rules, row building,
-excluded accounts and drift detection. Nothing here knows any one product."""
+excluded accounts and drift detection. Nothing here knows any one product.
+
+Rows are built by the one field-map evaluator, storage.fieldmaps (lane A), so
+`rebuild` re-derives exactly what a sync wrote (N9). A FieldMap reads only the
+row's own Plaid object; anything from outside it (item_id, the snapshot date, a
+currency taken from the account, a stream's direction) is a *context column*:
+passed to map_row at sync time and stored, so rebuild finds it in the row."""
 
 from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from tallyport.contracts.products import (
@@ -19,8 +26,9 @@ from tallyport.contracts.products import (
 )
 from tallyport.contracts.provider import RawResponse
 from tallyport.money import currency_of, exponent_for
-from tallyport.products import fieldmap
+from tallyport.products.drift import field_paths
 from tallyport.products.known_fields import KNOWN_FIELDS
+from tallyport.storage import fieldmaps as fm
 
 Clock = Callable[[], dt.datetime]  # timezone-aware local time
 
@@ -37,6 +45,15 @@ class Cancelled(Exception):  # a request, not an error
     """The user cancelled: the bank in flight is dropped, nothing of it committed."""
 
 
+@dataclass(frozen=True)
+class InvestmentHistory:
+    """The earliest stored investment transaction of an Item, and when it was first
+    stored (from its added run)."""
+
+    earliest_date: str
+    first_stored_at: dt.datetime
+
+
 class Lookups(Protocol):
     """Facts a module needs that its own response doesn't carry. The sync engine
     implements this from the run's /accounts/get and the database."""
@@ -45,11 +62,16 @@ class Lookups(Protocol):
         """(code, is_unofficial) of an account's balances, if known."""
         ...
 
+    def investment_history(self, item_id: str) -> InvestmentHistory | None: ...
+
 
 class NoLookups:
     """Default: nothing known (currency from the response only)."""
 
     def account_currency(self, item_id: str, account_id: str) -> tuple[str, bool] | None:
+        return None
+
+    def investment_history(self, item_id: str) -> InvestmentHistory | None:
         return None
 
 
@@ -110,6 +132,65 @@ def base_ctx(item: ItemContext, raw: RawResponse, now: dt.datetime) -> dict[str,
     }
 
 
+# Context columns per table: stored, not mapped (see the module docstring).
+_CONTEXT: dict[str, tuple[str, ...]] = {}
+
+
+def table_map(
+    table: str,
+    rows_path: str,
+    key: tuple[str, ...],
+    fields: tuple[FieldMap, ...],
+    context: tuple[str, ...] = (),
+) -> TableMap:
+    """A TableMap checked against the evaluator, with its table's context columns.
+    Several maps of one table (different rows_path) must agree on both. `key` lists
+    the key columns the object supplies: check_map requires a key to be mapped, so a
+    snapshot table's as_of_date (context) completes the table key but isn't listed."""
+    tmap = TableMap(table=table, rows_path=rows_path, key=key, fields=fields)
+    fm.check_map(tmap)
+    mapped = {f.column for f in fields}
+    if mapped & set(context) or mapped & {"plaid_json", "plaid_api_version"}:
+        raise fm.FieldMapError(f"{table}: a column is both mapped and context")
+    if _CONTEXT.setdefault(table, context) != context:
+        raise fm.FieldMapError(f"{table}: maps disagree about context columns")
+    return tmap
+
+
+def context_columns(table: str) -> tuple[str, ...]:
+    return _CONTEXT[table]
+
+
+def map_object(
+    table: TableMap, obj: Any, ctx: Mapping[str, Any], plaid_api_version: str
+) -> dict[str, Any]:
+    """One row: the map applied to its own object, the table's context columns from
+    `ctx`, and the object itself as exact JSON."""
+    context = {c: ctx[c] for c in _CONTEXT[table.table]}
+    row = fm.map_row(table.fields, obj, context)
+    row["plaid_json"] = fm.exact_json(obj)
+    row["plaid_api_version"] = plaid_api_version
+    return row
+
+
+def register(name: str, fn: fm.Converter) -> None:
+    """Add a product converter to the evaluator once (re-imports are harmless)."""
+    if fm.CONVERTERS.get(name) is not fn:
+        fm.register_converter(name, fn)
+
+
+def _text_or_empty(value: Any, row: Mapping[str, Any]) -> Any:
+    return "" if value is None else fm.CONVERTERS["text"](value, row)
+
+
+def _text_or_unknown(value: Any, row: Mapping[str, Any]) -> Any:
+    return "UNKNOWN" if value in (None, "") else fm.CONVERTERS["text"](value, row)
+
+
+register("text_or_empty", _text_or_empty)
+register("text_or_unknown", _text_or_unknown)
+
+
 def build_rows(
     table: TableMap,
     response: RawResponse,
@@ -119,10 +200,10 @@ def build_rows(
     """Rows of `table` from one response, dropping excluded accounts (F12)."""
     skip = frozenset(excluded)
     out: list[Mapping[str, Any]] = []
-    for obj in fieldmap.rows_of(table, response.data):
+    for obj in fm.iter_rows(response.data, table.rows_path):
         if obj.get("account_id") in skip:
             continue
-        out.append(fieldmap.apply(table.fields, obj, ctx_for(obj)))
+        out.append(map_object(table, obj, ctx_for(obj), response.plaid_api_version))
     return out
 
 
@@ -143,7 +224,7 @@ def unknown_fields(
         known = KNOWN_FIELDS.get(resp.endpoint)
         if known is None:
             continue
-        for path in sorted(fieldmap.field_paths(resp.data)):
+        for path in sorted(field_paths(resp.data)):
             check = path
             for src, dst in (aliases or {}).items():
                 if check.startswith(src):
@@ -155,28 +236,25 @@ def unknown_fields(
     return out
 
 
-# plaid_json and plaid_api_version: every Plaid row keeps its object whole (N9, rule 12).
-RAW_FIELDS: tuple[FieldMap, ...] = (
-    FieldMap("plaid_json", "$", "TEXT", "json_text", required=True),
-    FieldMap("plaid_api_version", "@plaid_api_version", "TEXT", required=True),
-)
-
-
 __all__ = [
     "FALLBACK_CURRENCY",
-    "RAW_FIELDS",
     "Cancelled",
     "Clock",
+    "InvestmentHistory",
     "Lookups",
     "NoLookups",
     "action_for",
     "base_ctx",
     "build_rows",
+    "context_columns",
     "currency_ctx",
     "first_run_today",
     "local_now",
+    "map_object",
+    "register",
     "resolve_currency",
     "state_allows",
+    "table_map",
     "unknown_fields",
     "utc_iso",
 ]

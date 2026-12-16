@@ -28,32 +28,82 @@ from tallyport.contracts.products import (
 )
 from tallyport.contracts.provider import ConnectionProvider, RawResponse
 from tallyport.products.base import (
-    RAW_FIELDS,
     Clock,
     base_ctx,
     build_rows,
     first_run_today,
     local_now,
+    register,
     resolve_currency,
     state_allows,
+    table_map,
     unknown_fields,
 )
+from tallyport.storage import fieldmaps as fm
 
-_SNAPSHOT = (
-    FieldMap("account_id", "$.account_id", "TEXT", "text", required=True),
-    FieldMap("as_of_date", "@as_of_date", "TEXT", required=True),
-)
-_CURRENCY = (
-    FieldMap("currency", "@currency", "TEXT", required=True),
-    FieldMap("currency_exponent", "@currency_exponent", "INTEGER", required=True),
-)
+# Snapshot date, the account's currency and the loan type come from outside the
+# liability object, so they are stored context columns (rebuild reads them back).
+_CONTEXT: Final = ("as_of_date", "currency", "currency_exponent")
+_LOAN_CONTEXT: Final = (*_CONTEXT, "loan_type")
 
-CREDIT_TABLE = TableMap(
+
+def _purchase_apr(value: Any, row: Mapping[str, Any]) -> str | None:
+    """The purchase APR from Plaid's `aprs` array, as exact decimal text."""
+    for apr in value or ():
+        if isinstance(apr, Mapping) and apr.get("apr_type") == "purchase_apr":
+            return fm.CONVERTERS["decimal_text"](apr.get("apr_percentage"), row)  # type: ignore[no-any-return]
+    return None
+
+
+def loan_source(obj: Mapping[str, Any]) -> str:
+    """Which Plaid loan object this is, from keys only that kind carries (stable on
+    rebuild, since plaid_json keeps every key): student, mortgage, or loan (the
+    `loan` and `line_of_credit` objects share one shape)."""
+    if "interest_rate_percentage" in obj or "expected_payoff_date" in obj:
+        return "student"
+    if "next_monthly_payment" in obj:
+        return "mortgage"
+    return "loan"
+
+
+_NEXT_PAYMENT: Final = {
+    "student": "minimum_payment_amount",
+    "mortgage": "next_monthly_payment",
+    "loan": "next_payment_amount",
+}
+
+
+def _loan_rate(obj: Any, row: Mapping[str, Any]) -> str | None:
+    if loan_source(obj) == "student":
+        value = obj.get("interest_rate_percentage")
+    else:
+        value = (obj.get("interest_rate") or {}).get("percentage")
+    return fm.CONVERTERS["decimal_text"](value, row)  # type: ignore[no-any-return]
+
+
+def _loan_next_payment_minor(obj: Any, row: Mapping[str, Any]) -> int | None:
+    value = obj.get(_NEXT_PAYMENT[loan_source(obj)])
+    return fm.CONVERTERS["decimal_to_minor"](value, row)  # type: ignore[no-any-return]
+
+
+def _loan_payoff_date(obj: Any, row: Mapping[str, Any]) -> str | None:
+    key = "expected_payoff_date" if loan_source(obj) == "student" else "maturity_date"
+    return fm.CONVERTERS["text"](obj.get(key), row)  # type: ignore[no-any-return]
+
+
+register("purchase_apr", _purchase_apr)
+register("loan_rate", _loan_rate)
+register("loan_next_payment_minor", _loan_next_payment_minor)
+register("loan_payoff_date", _loan_payoff_date)
+
+_ACCOUNT = FieldMap("account_id", "$.account_id", "TEXT", "text", required=True)
+
+CREDIT_TABLE = table_map(
     table="liabilities_credit",
     rows_path="$.liabilities.credit[*]",
-    key=("account_id", "as_of_date"),
+    key=("account_id",),  # + as_of_date (context; check_map wants mapped keys)
     fields=(
-        *_SNAPSHOT,
+        _ACCOUNT,
         FieldMap(
             "statement_balance_minor", "$.last_statement_balance", "INTEGER", "decimal_to_minor"
         ),
@@ -68,71 +118,39 @@ CREDIT_TABLE = TableMap(
         FieldMap("last_payment_date", "$.last_payment_date", "TEXT", "text"),
         FieldMap("is_overdue", "$.is_overdue", "INTEGER", "bool_to_int"),
         FieldMap("purchase_apr_percent", "$.aprs", "TEXT", "purchase_apr"),
-        FieldMap("aprs_json", "$.aprs", "TEXT", "json_text"),
-        *_CURRENCY,
-        *RAW_FIELDS,
+        FieldMap("aprs_json", "$.aprs", "TEXT", "json_list"),
     ),
+    context=_CONTEXT,
+)
+
+# One field list for every loan object (rebuild has one map per table).
+_LOAN_FIELDS: Final = (
+    _ACCOUNT,
+    FieldMap(
+        "origination_principal_minor",
+        "$.origination_principal_amount",
+        "INTEGER",
+        "decimal_to_minor",
+    ),
+    FieldMap("interest_rate_percent", "$", "TEXT", "loan_rate"),
+    FieldMap("next_payment_due_date", "$.next_payment_due_date", "TEXT", "text"),
+    FieldMap("next_payment_amount_minor", "$", "INTEGER", "loan_next_payment_minor"),
+    FieldMap("last_payment_amount_minor", "$.last_payment_amount", "INTEGER", "decimal_to_minor"),
+    FieldMap("last_payment_date", "$.last_payment_date", "TEXT", "text"),
+    FieldMap("payoff_date", "$", "TEXT", "loan_payoff_date"),
+    FieldMap("ytd_interest_paid_minor", "$.ytd_interest_paid", "INTEGER", "decimal_to_minor"),
+    FieldMap("ytd_principal_paid_minor", "$.ytd_principal_paid", "INTEGER", "decimal_to_minor"),
 )
 
 
-def _loan_table(rows_path: str, rate: str, next_amount: str, payoff: str) -> TableMap:
-    return TableMap(
-        table="liabilities_loans",
-        rows_path=rows_path,
-        key=("account_id", "as_of_date"),
-        fields=(
-            *_SNAPSHOT,
-            FieldMap("loan_type", "@loan_type", "TEXT", required=True),
-            FieldMap(
-                "origination_principal_minor",
-                "$.origination_principal_amount",
-                "INTEGER",
-                "decimal_to_minor",
-            ),
-            FieldMap("interest_rate_percent", rate, "TEXT", "decimal_text"),
-            FieldMap("next_payment_due_date", "$.next_payment_due_date", "TEXT", "text"),
-            FieldMap("next_payment_amount_minor", next_amount, "INTEGER", "decimal_to_minor"),
-            FieldMap(
-                "last_payment_amount_minor", "$.last_payment_amount", "INTEGER", "decimal_to_minor"
-            ),
-            FieldMap("last_payment_date", "$.last_payment_date", "TEXT", "text"),
-            FieldMap("payoff_date", payoff, "TEXT", "text"),
-            FieldMap(
-                "ytd_interest_paid_minor", "$.ytd_interest_paid", "INTEGER", "decimal_to_minor"
-            ),
-            FieldMap(
-                "ytd_principal_paid_minor", "$.ytd_principal_paid", "INTEGER", "decimal_to_minor"
-            ),
-            *_CURRENCY,
-            *RAW_FIELDS,
-        ),
-    )
+def _loan_table(rows_path: str) -> TableMap:
+    return table_map("liabilities_loans", rows_path, ("account_id",), _LOAN_FIELDS, _LOAN_CONTEXT)
 
 
-MORTGAGE_TABLE = _loan_table(
-    "$.liabilities.mortgage[*]",
-    "$.interest_rate.percentage",
-    "$.next_monthly_payment",
-    "$.maturity_date",
-)
-STUDENT_TABLE = _loan_table(
-    "$.liabilities.student[*]",
-    "$.interest_rate_percentage",
-    "$.minimum_payment_amount",
-    "$.expected_payoff_date",
-)
-LOAN_TABLE = _loan_table(
-    "$.liabilities.loan[*]",
-    "$.interest_rate.percentage",
-    "$.next_payment_amount",
-    "$.maturity_date",
-)
-LINE_OF_CREDIT_TABLE = _loan_table(
-    "$.liabilities.line_of_credit[*]",
-    "$.interest_rate.percentage",
-    "$.next_payment_amount",
-    "$.maturity_date",
-)
+MORTGAGE_TABLE = _loan_table("$.liabilities.mortgage[*]")
+STUDENT_TABLE = _loan_table("$.liabilities.student[*]")
+LOAN_TABLE = _loan_table("$.liabilities.loan[*]")
+LINE_OF_CREDIT_TABLE = _loan_table("$.liabilities.line_of_credit[*]")
 
 # Loan kind by liabilities key, or (None) by the account's subtype.
 _LOAN_KIND: Final[Mapping[TableMap, str | None]] = {
