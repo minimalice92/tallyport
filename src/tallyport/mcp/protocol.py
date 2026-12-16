@@ -35,6 +35,9 @@ RESOURCE_NOT_FOUND: Final = -32002
 
 # The largest message either transport accepts.
 MAX_MESSAGE_BYTES: Final = 1_000_000
+# The longest tool result text, and the most of any client value echoed in a message.
+MAX_RESULT_CHARS: Final = 8000
+ECHO_CHARS: Final = 64
 
 _NOTIFICATIONS_IGNORED: Final = frozenset(
     {
@@ -90,8 +93,21 @@ def error_response(msg_id: Any, code: int, message: str) -> dict[str, Any]:
 
 
 def dumps(message: Mapping[str, Any]) -> str:
-    """One line of JSON: json.dumps escapes newlines inside strings."""
-    return json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+    """One line of ASCII JSON: newlines and every non-ASCII character (a lone
+    surrogate included) are escaped, so encoding the line can never fail."""
+    return json.dumps(message, ensure_ascii=True, separators=(",", ":"))
+
+
+def echo(value: str) -> str:
+    """A client value, short enough to quote back in a message."""
+    return value[:ECHO_CHARS] + ("…" if len(value) > ECHO_CHARS else "")
+
+
+def cap(text: str) -> str:
+    """Tool result text within MAX_RESULT_CHARS."""
+    if len(text) <= MAX_RESULT_CHARS:
+        return text
+    return text[: MAX_RESULT_CHARS - 20] + "\n[result cut short]"
 
 
 class _RpcError(Exception):
@@ -125,7 +141,7 @@ class Server:
             return dumps(error_response(None, INVALID_REQUEST, "message too large"))
         try:
             message = json.loads(text)
-        except ValueError:
+        except ValueError, RecursionError:  # RecursionError: nested too deeply
             return dumps(error_response(None, PARSE_ERROR, "parse error: not valid JSON"))
         response = self.handle(message)
         return None if response is None else dumps(response)
@@ -153,7 +169,7 @@ class Server:
             params = {}
         if is_notification:
             if method not in _NOTIFICATIONS_IGNORED:
-                log.debug("ignored notification %s", method[:64])
+                log.debug("ignored notification %s", echo(method))
             return None
         try:
             if not isinstance(params, dict):
@@ -162,7 +178,7 @@ class Server:
         except _RpcError as ex:
             return error_response(msg_id, ex.code, ex.message)
         except Exception as ex:
-            log.error("internal error in %s: %s", method[:64], type(ex).__name__)
+            log.error("internal error in %s: %s", echo(method), type(ex).__name__)
             return error_response(msg_id, INTERNAL_ERROR, "internal error; details in the log")
         return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
@@ -182,7 +198,7 @@ class Server:
             return {"resourceTemplates": []}
         if method == "resources/read":
             return self._read_resource(params)
-        raise _RpcError(METHOD_NOT_FOUND, f"method not found: {method[:64]}")
+        raise _RpcError(METHOD_NOT_FOUND, f"method not found: {echo(method)}")
 
     def _initialize(self, params: dict[str, Any]) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -209,12 +225,12 @@ class Server:
         try:
             outcome = self.backend.call_tool(name, arguments)
         except UnknownTool:
-            raise _RpcError(INVALID_PARAMS, f"unknown tool: {name[:64]}") from None
+            raise _RpcError(INVALID_PARAMS, f"unknown tool: {echo(name)}") from None
         except Exception as ex:
-            log.error("tool %s failed: %s", name[:64], type(ex).__name__)
+            log.error("tool %s failed: %s", echo(name), type(ex).__name__)
             outcome = ToolResult("Internal error in this tool; details are in the log.", True)
         return {
-            "content": [{"type": "text", "text": outcome.text}],
+            "content": [{"type": "text", "text": cap(outcome.text)}],
             "isError": outcome.is_error,
         }
 
@@ -225,7 +241,7 @@ class Server:
         try:
             mime, text = self.backend.read_resource(uri)
         except UnknownResource:
-            raise _RpcError(RESOURCE_NOT_FOUND, f"resource not found: {uri[:200]}") from None
+            raise _RpcError(RESOURCE_NOT_FOUND, f"resource not found: {echo(uri)}") from None
         return {"contents": [{"uri": uri, "mimeType": mime, "text": text}]}
 
 
