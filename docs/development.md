@@ -37,6 +37,28 @@ Edit `requirements/runtime.in` (shipped) or `requirements/dev.in` (build and tes
 - `tests/baseline/` runs upstream plaid-sync's code, unchanged, against recorded Sandbox responses, and pins today's behaviour. Tests named `test_quirk_*` capture behaviour the plan replaces; the lane that replaces one updates it in the same change.
 - Fixtures never contain a Plaid token; `tests/test_repository.py` enforces this.
 
+## Logging
+
+Every process calls `tallyport.secrets.logsetup.setup_logging(<process>)` as the first thing in its `main`, before anything that could log, print or raise. `<process>` is `"tray"`, `"worker"` or `"cli"`.
+
+```python
+from tallyport.secrets.logsetup import setup_logging
+
+
+def main() -> int:
+    setup_logging("worker", level=settings_level)  # first line
+    ...
+```
+
+What it does (CLAUDE.md rules 4 and 19):
+
+- Logs go to `%LOCALAPPDATA%\<app-id>\logs\<process>.log`, UTF-8, rotated at 1 MB with 5 old copies. The root logger gets this one handler only.
+- Every record is scrubbed twice: where it is created and again when formatted, traceback included. The scrubber removes every secret the process has read from or written to the secret store, anything shaped like a Plaid token or key, values of secret-named fields, and amounts, balances, account numbers and transaction text in dumped Plaid responses. Error codes and request IDs stay.
+- Windowed builds have `sys.stdout` and `sys.stderr` set to `None`; they are replaced with streams that write to the log, so a stray `print` can't crash the tray or the worker. The console CLI keeps its real streams: in MCP stdio mode, stdout carries protocol messages only.
+- `sys.excepthook`, `threading.excepthook` and `sys.unraisablehook` write crashes to the log; Python warnings are captured too.
+
+Rules for new code: use `logging.getLogger(__name__)`; never add another handler (it would bypass the scrubber); log error codes and request IDs, never response bodies, amounts or account numbers; and start child processes with `DEVNULL` pipes and `CREATE_NO_WINDOW`. A new log path that doesn't go through this setup is a bug.
+
 ## Spikes (M0)
 
 `spikes/` holds the M0 experiments, kept for reference: the new Plaid SDK (`plaid_sdk_spike.py`), SQLCipher (`sqlcipher_spike.py`), wxPython (`wx_spike.py`) and the local Link page (`link_spike.py`). They are not shipped.
