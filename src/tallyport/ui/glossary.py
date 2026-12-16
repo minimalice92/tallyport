@@ -557,6 +557,8 @@ TEXT: Final[Mapping[str, str]] = {
     "nothing was used up.",
     "worker.link_failed": "The bank could not be connected. Try again later, or copy the "
     "details if it keeps happening.",
+    "worker.link_record_failed": "The bank connection was created and its sign-in saved, but "
+    "the app couldn't record it. Restart the app; don't link this bank again.",
     "worker.budget_exhausted": "No bank connections are left on your Plaid plan, so nothing "
     "was linked.",
     "worker.secrets_unavailable": "{app} can't read its keys. Open {app} to restore from a "

@@ -10,14 +10,11 @@ The server listens on 127.0.0.1 only unless the user allows other devices; on
 loopback it also checks the Host header, and any Origin header must be a loopback
 origin, which blocks DNS-rebinding pages in a browser.
 
-Inside the child process (`child.run_http_child`):
-
-    host = HttpHost(build_server(reader_opener(store)), store, port=47815)
-    host.start()          # -> the port in use (the next free one if 47815 is taken)
-    host.url, host.port, host.running, host.token()
-    host.rotate_token()   # new token, saved to Credential Manager, in force at once
-    host.stop()
-    HttpSupervisor(host, on_change=update_setup_text).start()   # restarts with backoff
+The tray uses `tallyport.mcp.child.HttpChild` (start, stop, restart, running, port,
+url) and the token functions below (`load_or_create_token`, `rotate_token`, then
+`HttpChild.restart()`). `HttpHost` runs only inside that child
+(`child.run_http_child`), and `start()` refuses to run in a process that hasn't
+capped SQLite's heap (`data.enable_heap_cap`).
 
 Nothing here logs a request body, a result or the token.
 """
@@ -34,7 +31,6 @@ import socketserver
 import sys
 import threading
 import time
-from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Final
@@ -42,6 +38,7 @@ from urllib.parse import urlsplit
 
 from tallyport.branding import Identity, identity
 from tallyport.contracts.platform import SecretStore
+from tallyport.mcp import data
 from tallyport.mcp.protocol import MAX_MESSAGE_BYTES, SUPPORTED_VERSIONS, Server
 from tallyport.secrets.scrubber import default_scrubber
 
@@ -299,6 +296,10 @@ class _HttpServer(ThreadingHTTPServer):
 # --- the hosting API ------------------------------------------------------------------------
 
 
+class UncappedProcess(RuntimeError):
+    """HttpHost.start() outside a dedicated MCP process (see data.enable_heap_cap)."""
+
+
 class PortUnavailable(OSError):
     """No free port in the range tried."""
 
@@ -370,6 +371,10 @@ class HttpHost:
 
     def start(self) -> int:
         """Start listening; returns the port. Already running: returns its port."""
+        if not data.heap_cap_enabled():
+            raise UncappedProcess(
+                "the HTTP server runs only in its own process; start it with HttpChild"
+            )
         self.token()  # make sure a token exists before the first request
         with self._lock:
             if self._thread is not None and self._thread.is_alive() and self._httpd:
@@ -409,65 +414,3 @@ class HttpHost:
             thread.join(timeout=5)
         if httpd is not None:
             log.info("MCP HTTP server stopped")
-
-
-class HttpSupervisor:
-    """Keeps an HttpHost running: restarts it with backoff if it stops, and reports the
-    port whenever it changes (the tray updates its setup text from `on_change`)."""
-
-    def __init__(
-        self,
-        host: HttpHost,
-        *,
-        on_change: Callable[[int | None], None] | None = None,
-        check_every_s: float = 5.0,
-        max_backoff_s: float = 60.0,
-        sleep: Callable[[float], None] | None = None,
-    ) -> None:
-        self.host = host
-        self.on_change = on_change
-        self.check_every_s = check_every_s
-        self.max_backoff_s = max_backoff_s
-        self._stop = threading.Event()
-        self._sleep = sleep or self._stop.wait
-        self._thread: threading.Thread | None = None
-        self.last_port: int | None = -1  # nothing reported yet
-        self.failures = 0
-
-    def step(self) -> float:
-        """One check; returns how long to wait before the next one."""
-        if self.host.running:
-            self.failures = 0
-            return self.check_every_s
-        try:
-            port: int | None = self.host.start()
-        except OSError as ex:
-            self.failures += 1
-            log.warning("MCP HTTP server could not start: %s", type(ex).__name__)
-            port = None
-        if port != self.last_port:
-            self.last_port = port
-            if self.on_change is not None:
-                self.on_change(port)
-        if port is None:
-            return float(min(self.max_backoff_s, 2 ** min(self.failures, 16)))
-        self.failures = 0
-        return self.check_every_s
-
-    def _run(self) -> None:
-        while not self._stop.is_set():
-            self._sleep(self.step())
-
-    def start(self) -> None:
-        if self._thread is None or not self._thread.is_alive():
-            self._stop.clear()
-            self._thread = threading.Thread(target=self._run, name="mcp-supervisor", daemon=True)
-            self._thread.start()
-
-    def stop(self) -> None:
-        """Stop supervising and stop the server."""
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-            self._thread = None
-        self.host.stop()

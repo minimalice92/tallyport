@@ -97,8 +97,7 @@ def test_killing_the_http_server_mid_session(master_db: Path) -> None:
     host.stop()
     with pytest.raises(OSError):
         post(host, port, rpc(2, "ping"))  # the client sees a refused connection, no hang
-    sup = mcp_http.HttpSupervisor(host, sleep=lambda s: None)
-    sup.step()  # the tray's supervisor brings it back
+    host.start()  # a restart (HttpChild starts a new process) serves again at once
     try:
         assert host.port is not None
         assert post(host, host.port, rpc(3, "ping"))[0] == 200
