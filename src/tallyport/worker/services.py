@@ -77,6 +77,12 @@ class WorkerServices(Protocol):
         Plaid calls under that run_id and never begins or finishes the run (R3)."""
         ...
 
+    def record_linked_item(self, run_id: int, item_id: str) -> None:
+        """After lane C's LINK_RECORD_FAILED: commit the minimal items row for a
+        connection whose access token is already saved (one try; raises on failure).
+        Makes no Plaid call and never links again."""
+        ...
+
     def connections_remaining(self) -> int | None:
         """Connection slots left under the provider's limits; None = no fixed limit."""
         ...
