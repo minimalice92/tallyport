@@ -71,6 +71,38 @@ print(conn.execute("PRAGMA hard_heap_limit").fetchone()[0], len(skipped))
 """
 
 
+PARENT = """
+import os, sys, time
+from pathlib import Path
+from {child} import HttpChild, read_status, status_path
+out, appdata, command = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
+sup = HttpChild(local_appdata=appdata, command=command, check_every_s=0.1)
+sup.start()
+deadline = time.monotonic() + 60
+while sup.port is None and time.monotonic() < deadline:
+    time.sleep(0.05)
+status = read_status(status_path(local_appdata=appdata)) or {{}}
+out.write_text(f"{{os.getpid()}} {{status.get('pid')}} {{sup.port}}", encoding="utf-8")
+time.sleep(600)
+"""
+
+
+def process_alive(pid: int) -> bool:
+    """Without signalling it (os.kill(pid, 0) would terminate it on Windows)."""
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -339,7 +371,11 @@ def test_mcp_http_in_process_until_stopped(
     deadline = time.monotonic() + 20
     while child.read_status(status_file) is None and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert child.read_status(status_file) == {"instance": "abc123", "port": port}
+    assert child.read_status(status_file) == {
+        "instance": "abc123",
+        "port": port,
+        "pid": os.getpid(),
+    }
     stop.set()
     t.join(timeout=20)
     assert rc == [0] and not status_file.exists()
@@ -350,3 +386,63 @@ def test_settings_fall_back_to_defaults(tmp_path: Path) -> None:
         conftest.fixture_store(), tmp_path / "missing.sqlcipher", branding.identity()
     )
     assert (port, other) == (47815, False)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="TerminateProcess")
+def test_child_exits_when_the_tray_is_killed(env: None, db: Path, tmp_path: Path) -> None:
+    """A tray killed outright never calls stop(): the child notices its stdin
+    lifeline close and exits, freeing the port."""
+    import signal
+
+    port = free_port()
+    set_settings(db, {"ai.http_port": port})
+    script = tmp_path / "parent.py"
+    script.write_text(PARENT.format(child=child.__name__), encoding="utf-8")
+    out = tmp_path / "pids.txt"
+    appdata = tmp_path / "appdata"
+    parent = subprocess.Popen(
+        [sys.executable, str(script), str(out), str(appdata), *launcher(tmp_path, db)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 60
+        while not out.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        parent_pid, child_pid, seen_port = (int(x) for x in out.read_text().split())
+        assert seen_port == port and process_alive(child_pid)
+        os.kill(parent_pid, signal.SIGTERM)  # TerminateProcess on Windows
+        deadline = time.monotonic() + 10
+        while process_alive(child_pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not process_alive(child_pid), "the child outlived the killed tray"
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", port))  # the port is free again
+        assert not child.status_path(local_appdata=str(appdata)).exists()
+    finally:
+        parent.kill()
+        parent.wait(timeout=10)
+
+
+@pytest.mark.parametrize("port", [True, False, 0, -1, 65536, "47815", 4.5, None])
+def test_status_file_ports_are_validated(tmp_path: Path, port: Any) -> None:
+    class Alive:
+        pid = 1
+        returncode = None
+        stdin = None
+
+        def poll(self) -> None:
+            return None
+
+    sup = child.HttpChild(
+        local_appdata=str(tmp_path), command=["x"], popen=lambda argv, **kw: Alive()
+    )
+    sup.step()
+    path = child.status_path(local_appdata=str(tmp_path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    instance = sup._instance
+    path.write_text(json.dumps({"instance": instance, "port": 47815}), encoding="utf-8")
+    assert sup.port == 47815
+    path.write_text(json.dumps({"instance": instance, "port": port}), encoding="utf-8")
+    assert sup.port is None

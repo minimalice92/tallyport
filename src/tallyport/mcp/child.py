@@ -19,7 +19,7 @@ Tray side (lane E):
 
 The child reads the port and "allow other devices" from the settings, and the
 token from Credential Manager, when it starts. It writes `mcp-http.json` (the
-launch's instance id and the port, nothing secret) in the data folder so the tray
+launch's instance id, its pid and the port, nothing secret) in the data folder so the tray
 can show the URL, and exits when the pipe on its standard input closes, so a tray
 that crashes leaves no child holding the port.
 """
@@ -118,7 +118,9 @@ def run_http_child(
     path = status_path(ident, local_appdata)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"instance": instance, "port": actual}), encoding="utf-8")
+    tmp.write_text(
+        json.dumps({"instance": instance, "port": actual, "pid": os.getpid()}), encoding="utf-8"
+    )
     os.replace(tmp, path)
     if watch is not None:
 
@@ -203,7 +205,8 @@ class HttpChild:
         if status is None or status.get("instance") != instance:
             return None
         port = status.get("port")
-        return port if isinstance(port, int) else None
+        valid = isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
+        return port if valid else None
 
     @property
     def url(self) -> str | None:
