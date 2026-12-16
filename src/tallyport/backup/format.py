@@ -41,17 +41,26 @@ from tallyport.branding import Identity
 MANIFEST: Final = "manifest.json"
 DATABASE: Final = "database.db"
 TOKENS: Final = "tokens.db"
-MEMBERS: Final = (DATABASE, TOKENS)
+MEMBERS: Final = (DATABASE, TOKENS)  # what this release writes (format 1)
 KDF_NAME: Final = "scrypt"
 SALT_BYTES: Final = 16
 KEY_BYTES: Final = 32
 
 # Bounds accepted from a manifest, so a crafted file can't make restore allocate
-# without limit. The default sits well inside them.
+# or compute without limit before anything else is checked. The default
+# (2^17, 8, 1: 128 MiB) sits inside them. Raising any bound needs a new format
+# version, so an older release refuses such a backup cleanly as too new.
 MIN_LOG2_N: Final = 10
-MAX_LOG2_N: Final = 20
-MAX_R: Final = 32
-MAX_P: Final = 16
+MAX_LOG2_N: Final = 18
+MAX_R: Final = 16
+MAX_P: Final = 4
+MAX_KDF_MEMORY: Final = 256 * 1024 * 1024  # 128 * r * N bytes
+
+# Size limits checked from the zip directory before anything is read or extracted.
+MAX_MANIFEST_BYTES: Final = 64 * 1024
+MAX_TOKENS_BYTES: Final = 64 * 1024 * 1024
+MAX_DATABASE_BYTES: Final = 64 * 1024 * 1024 * 1024
+MAX_COUNT: Final = 1_000_000  # schema version, item count: sane upper bound
 
 _STAMP_FORMAT: Final = "%Y%m%dT%H%M%SZ"
 
@@ -95,6 +104,8 @@ class KdfParams:
             raise BackupCorrupt("backup key parameters are out of range")
         if not (1 <= self.r <= MAX_R and 1 <= self.p <= MAX_P):
             raise BackupCorrupt("backup key parameters are out of range")
+        if 128 * self.r * (1 << self.log2_n) > MAX_KDF_MEMORY:
+            raise BackupCorrupt("backup key parameters are out of range")
         if len(self.salt) != SALT_BYTES:
             raise BackupCorrupt("backup salt has the wrong length")
 
@@ -113,11 +124,13 @@ class KdfParams:
             raise BackupCorrupt("unknown backup key derivation")
         try:
             params = cls(
-                log2_n=int(data["log2_n"]),
-                r=int(data["r"]),
-                p=int(data["p"]),
+                log2_n=_int(data["log2_n"], MIN_LOG2_N, MAX_LOG2_N),
+                r=_int(data["r"], 1, MAX_R),
+                p=_int(data["p"], 1, MAX_P),
                 salt=bytes.fromhex(str(data["salt"])),
             )
+        except BackupCorrupt:
+            raise
         except KeyError, TypeError, ValueError:
             raise BackupCorrupt("backup key parameters are unreadable") from None
         params.check()
@@ -190,25 +203,75 @@ class Manifest:
         )
 
     @classmethod
-    def from_json(cls, text: bytes) -> Manifest:
+    def from_json(cls, text: bytes, current_format: int) -> Manifest:
+        """Parse and range-check a manifest. Any failure is BackupCorrupt (or
+        BackupTooNew), never another exception, so one bad file can't stop the
+        listing or pruning of the others."""
         try:
             data = json.loads(text)
+            if not isinstance(data, dict):
+                raise BackupCorrupt("backup manifest is unreadable")
+            version = _int(data["format_version"], 1, MAX_COUNT)
+            spec = spec_for(version, current_format)
             sha = data["sha256"]
-            if not isinstance(sha, dict) or any(m not in sha for m in MEMBERS):
+            if not isinstance(sha, dict) or set(sha) != set(spec.members):
                 raise BackupCorrupt("backup manifest lacks member hashes")
+            if not all(isinstance(v, str) and _SHA256.fullmatch(v) for v in sha.values()):
+                raise BackupCorrupt("backup manifest has malformed hashes")
+            app_version = data["app_version"]
+            if not isinstance(app_version, str) or len(app_version) > 64:
+                raise BackupCorrupt("backup manifest is unreadable")
             return cls(
-                format_version=int(data["format_version"]),
-                schema_version=int(data["schema_version"]),
-                app_version=str(data["app_version"]),
+                format_version=version,
+                schema_version=_int(data["schema_version"], 0, MAX_COUNT),
+                app_version=app_version,
                 created_at=parse_iso(str(data["created_at"])),
-                item_count=int(data["item_count"]),
+                item_count=_int(data["item_count"], 0, MAX_COUNT),
                 kdf=KdfParams.from_json(data["kdf"]),
-                sha256={m: str(sha[m]) for m in MEMBERS},
+                sha256={m: sha[m] for m in spec.members},
             )
-        except BackupCorrupt:
+        except BackupError:
             raise
-        except KeyError, TypeError, ValueError:
+        except Exception:  # RecursionError, OverflowError, KeyError, ...: all corrupt
             raise BackupCorrupt("backup manifest is unreadable") from None
+
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _int(value: Any, low: int, high: int) -> int:
+    """A JSON integer in [low, high]; bools, floats and strings are refused."""
+    if type(value) is not int or not (low <= value <= high):
+        raise BackupCorrupt("backup manifest has a value out of range")
+    return value
+
+
+@dataclass(frozen=True)
+class FormatSpec:
+    """What a format version's file holds. Every version ever written stays in
+    FORMATS, so restore picks its reader by the recorded version (rule 16)."""
+
+    version: int
+    members: tuple[str, ...]
+    max_bytes: dict[str, int]
+
+
+FORMATS: Final[dict[int, FormatSpec]] = {
+    1: FormatSpec(
+        version=1,
+        members=(DATABASE, TOKENS),
+        max_bytes={DATABASE: MAX_DATABASE_BYTES, TOKENS: MAX_TOKENS_BYTES},
+    ),
+}
+
+
+def spec_for(version: int, current_format: int) -> FormatSpec:
+    if version > current_format:
+        raise BackupTooNew("this backup comes from a newer version of the app")
+    spec = FORMATS.get(version)
+    if spec is None:
+        raise BackupCorrupt("unknown backup format")
+    return spec
 
 
 def iso(ts: dt.datetime) -> str:
@@ -266,31 +329,61 @@ def backup_files(ident: Identity, folder: Path) -> list[Path]:
 # --- Reading -----------------------------------------------------------------------
 
 
-def read_manifest(path: Path) -> Manifest:
+def _manifest_info(z: zipfile.ZipFile) -> zipfile.ZipInfo:
+    info = z.getinfo(MANIFEST)
+    if info.compress_type != zipfile.ZIP_STORED or info.file_size > MAX_MANIFEST_BYTES:
+        raise BackupCorrupt("backup manifest is too large or compressed")
+    return info
+
+
+def read_manifest(path: Path, current_format: int) -> Manifest:
+    """The manifest only (for listing), size-capped before it is read. Any failure
+    is a BackupError."""
     try:
         with zipfile.ZipFile(path) as z:
-            return Manifest.from_json(z.read(MANIFEST))
-    except zipfile.BadZipFile, KeyError, OSError:
+            return Manifest.from_json(z.read(_manifest_info(z)), current_format)
+    except BackupError:
+        raise
+    except Exception:  # BadZipFile, OSError, zlib.error, NotImplementedError, ...
         raise BackupCorrupt("not a readable backup file") from None
 
 
-def check_structure(path: Path, supported_format: int) -> Manifest:
-    """Passphrase-free check: the zip's CRCs, the manifest, and each member's SHA-256.
-    Catches truncation and bit rot; the passphrase check happens at restore."""
-    manifest = read_manifest(path)
-    if manifest.format_version > supported_format:
-        raise BackupTooNew("this backup comes from a newer version of the app")
+def check_structure(path: Path, current_format: int) -> Manifest:
+    """Passphrase-free check: exactly the expected members, all stored (never
+    compressed, so sizes can't balloon) and within their caps, and each member's
+    SHA-256 as recorded. Catches truncation, bit rot and crafted files; the
+    passphrase check happens at restore. Any failure is a BackupError."""
     try:
         with zipfile.ZipFile(path) as z:
-            if z.testzip() is not None:
-                raise BackupCorrupt("a backup member is damaged")
-            for member in MEMBERS:
+            manifest = Manifest.from_json(z.read(_manifest_info(z)), current_format)
+            spec = FORMATS[manifest.format_version]
+            infos = z.infolist()
+            if sorted(i.filename for i in infos) != sorted([MANIFEST, *spec.members]):
+                raise BackupCorrupt("the backup holds unexpected members")
+            for info in infos:
+                if info.compress_type != zipfile.ZIP_STORED or info.flag_bits & 0x1:
+                    raise BackupCorrupt("a backup member is compressed or encrypted")
+                limit = spec.max_bytes.get(info.filename, MAX_MANIFEST_BYTES)
+                if info.file_size > limit or info.file_size != info.compress_size:
+                    raise BackupCorrupt("a backup member is too large")
+            for member in spec.members:
                 h = hashlib.sha256()
                 with z.open(member) as f:
                     for block in iter(lambda: f.read(1 << 20), b""):
                         h.update(block)
                 if h.hexdigest() != manifest.sha256[member]:
                     raise BackupCorrupt("a backup member does not match its hash")
-    except zipfile.BadZipFile, KeyError, OSError:
+    except BackupError:
+        raise
+    except Exception:
         raise BackupCorrupt("not a readable backup file") from None
     return manifest
+
+
+def extract(path: Path, manifest: Manifest, dest: Path) -> None:
+    """Extract the members of a backup that passed check_structure, by name only."""
+    with zipfile.ZipFile(path) as z:
+        for member in FORMATS[manifest.format_version].members:
+            with z.open(member) as src, (dest / member).open("wb") as out:
+                for block in iter(lambda: src.read(1 << 20), b""):
+                    out.write(block)
