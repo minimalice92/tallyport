@@ -225,7 +225,11 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         if self.IsShownOnScreen():
             self.refresh()
 
-    def _on_add(self, _e: wx.CommandEvent) -> None:
+    def start_add(self) -> None:
+        """Add a bank, as the button does (the wizard's last step)."""
+        self._on_add(None)
+
+    def _on_add(self, _e: Any) -> None:
         if self.c.busy():
             return
         b = model.budget(self.c.status, self.c.s.limits)
