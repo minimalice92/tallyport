@@ -6,6 +6,15 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Integration gate: wiring
+
+- **Worker, tray and CLI** now run on the real pieces through direct imports: `worker/wiring.py` and `ui/wiring.py`. The `ServicesNotWired` stubs are gone.
+- **Database:** the worker and the tray migrate the database on open, after an encrypted pre-migration snapshot.
+- **Link:** the per-install Link `client_user_id` is created on first open.
+- **Backups:** the scheduled backup runs after a sync when it is due.
+- **Remove:** removing a connection records the `/item/remove` request ID and archives the connection. Without "keep data" it purges the connection's accounts, and it deletes the connection's token.
+- **Tests:** an in-process end-to-end test of the real worker wiring (link, sync, remove, Replace, maintenance, uninstall). A live Sandbox test of the same wiring (`-m sandbox`).
+
 ### M6 Backup and export (merged; owner acceptance at the integration gate)
 
 - **Backup:**
@@ -23,6 +32,7 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 - **Review R4:** no critical findings. Four important ones were fixed: scrypt parameter bounds, crafted or damaged backup files, backups missing a token, and restore dropping newer connections. The minor findings are fixed too.
 - **Contracts v4:** the installer's worker commands.
 - **Contracts v5:** a `purge-account` worker command for excluded accounts, and restore's `drop_newer_connections` option.
+- **Contracts v6:** `ProviderError` is no longer frozen, so it keeps its error code when it passes through a context manager.
 - **Migration 2:** catalog examples now agree with each money column's sign convention (`v_spending`, `v_monthly_by_category`, `v_balances_latest`). Catalog text only; no view columns change.
 - **Build tools:** cyclonedx-bom added, build-only and owner-approved, for the release SBOM.
 

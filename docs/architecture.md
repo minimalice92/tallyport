@@ -38,11 +38,21 @@ The schema is declared once in `storage/migrations/m0001_initial.py`; the DDL an
 - The tray reads the sync log, notices, schema drift and account groups from their tables, read-only, for its own windows; external consumers use views only.
 - After `link` returns, the tray opens the assign-accounts dialog from `v_accounts` (link records the accounts but syncs no transactions), and starts the first `sync` only after the user confirms, so excluded accounts are never written (F12).
 - Plaid environment: the installer's keys page stores a Sandbox or a Production secret. While `plaid.environment` is at its default, the worker uses the environment whose secret exists when exactly one does; with both stored it uses the setting (default Sandbox) until the user changes it in Options. No code ever switches to Production on its own otherwise.
-- Database key: `tallyport.secrets.dbkey` (lane B, rotation-aware) is the one loader; `storage.db.open_database` delegates to it at integration.
+- Database key: `tallyport.secrets.dbkey` (lane B, rotation-aware) is the one loader; `storage.db.open_database` delegates to it.
 - Banks sync in parallel (up to 4 reader threads). Each one calls the provider and builds an `ItemUpdate`.
 - All writes go through the single writer thread (`SyncWriter`). One bank's update (data plus cursor) commits in one transaction or not at all (rule 21, N5).
 - Product modules (`contracts/products.py`) own fetch, normalize, field maps, error entries and progress weights. The core loop never special-cases a product (rule 23).
 - Errors are handled by `error_code` through `ERROR_TABLE` (rule 18). An unknown code is a `BUG`: it is logged with its request_id and is never swallowed.
+
+## Wiring
+
+Each process builds its real pieces in one module, by direct import:
+
+- **Worker:** `worker/wiring.py` (`build_services`). It opens the database (migrating it after an encrypted snapshot in `pre-migration\`), the single writer thread on its own connection, and the settings store. It builds the provider on first use only: `resolve_environment` picks the environment, `secrets.keys` supplies the keys, and Direct gets its own `httpx.Client` with timeouts and pool limits (rule 12). Missing Plaid keys raise `SecretUnavailable`, which means exit 8 (`SECRETS_UNAVAILABLE`) and the recovery screen. It also builds the sync engine with the product registry, `LocalLinkSession` (an account deselected in update mode is excluded through `UserDataStore`), Replace suggestions, the importer, rebuild, the backup service and purge. It translates lane errors into the worker's own: `DatabaseInUse` and `RotationFailed` from key rotation, an unusable plaid-sync file, and a purge refusal. After each sync, the scheduled backup runs if it is due; a failed backup never fails the sync.
+- **Tray:** `ui/wiring.py` opens and migrates the database through the same helper (`worker.wiring.open_app_database`), and never builds a provider. AI access runs `tallyport.mcp.child.HttpChild` in a separate process. The tray never hosts the MCP HTTP server itself.
+- **CLI:** `cli/main.py` reads through `reader.open_reader`, which uses the same Credential Manager store and key loader. It never migrates or writes.
+
+Tests build the worker's real services with a temp AppData, `MemorySecretStore` and `FakeProvider` (`tests/worker/test_wiring.py`). With Sandbox keys, `tests/sandbox/test_live_wiring.py` does the same against live Plaid Sandbox.
 
 ## Connection providers
 
@@ -54,7 +64,7 @@ All Plaid access goes through `ConnectionProvider` (`contracts/provider.py`). Se
 
 ## Contracts and who owns what
 
-`tallyport.contracts.FROZEN_FILES` lists the frozen contracts (`CONTRACT_VERSION` 3; v2 added `rotate-key`; v3 added `rebuild`, `import-upstream`, a retry countdown in progress and run ownership by the worker; v4 added the installer's commands; v5 added `purge-account` and restore's `drop_newer_connections`). Only the coordinating session changes them, and every migration.
+`tallyport.contracts.FROZEN_FILES` lists the frozen contracts (`CONTRACT_VERSION` 3; v2 added `rotate-key`; v3 added `rebuild`, `import-upstream`, a retry countdown in progress and run ownership by the worker; v4 added the installer's commands; v5 added `purge-account` and restore's `drop_newer_connections`; v6 made `ProviderError` a normal, non-frozen exception). Only the coordinating session changes them, and every migration.
 
 | Lane | Milestone | Owns |
 | --- | --- | --- |

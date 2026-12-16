@@ -49,7 +49,6 @@ from tallyport.worker.services import (
     DatabaseInUseError,
     ImportFailedError,
     KeyRotationError,
-    ServicesNotWired,
     UpstreamImport,
 )
 
@@ -583,7 +582,6 @@ def test_usage_error_still_writes_status_when_known(h: Harness) -> None:
         (SecretUnavailable("x"), ExitCode.SECRETS_UNAVAILABLE),
         (KeyMissing("x"), ExitCode.SECRETS_UNAVAILABLE),
         (SchemaTooNew("x"), ExitCode.SCHEMA_TOO_NEW),
-        (ServicesNotWired("x"), ExitCode.INTERNAL),
         (RuntimeError("x"), ExitCode.INTERNAL),
     ],
 )
@@ -602,11 +600,18 @@ def test_close_failure_is_logged_not_raised(h: Harness, monkeypatch: pytest.Monk
     assert h.run("status") == ExitCode.OK
 
 
-def test_default_services_are_not_wired_yet(tmp_path: Path) -> None:
+def test_default_services_are_the_real_wiring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tallyport.testing.fakes import MemorySecretStore
+    from tallyport.worker import wiring
+
+    store = MemorySecretStore()
+    monkeypatch.setattr(wiring, "secret_store", lambda ident: store)  # never the real vault
     env = wm.Env(identity=IDENT, local_appdata=str(tmp_path))
-    status = tmp_path / "s.json"
-    assert wm.run(["status", "--status-file", str(status)], env=env) == ExitCode.INTERNAL
-    assert json.loads(status.read_text(encoding="utf-8"))["command"] == "status"
+    services = wm.default_services(env)
+    assert isinstance(services, wiring.RealWorkerServices)
+    assert services.store is store and services.local_appdata == str(tmp_path)
 
 
 def test_message_keys_are_glossary_style() -> None:
@@ -817,7 +822,7 @@ def test_register_task_uses_settings(h: Harness) -> None:
     assert h.svc.closed
 
 
-@pytest.mark.parametrize("error", [KeyMissing("x"), ServicesNotWired("x"), FileNotFoundError("db")])
+@pytest.mark.parametrize("error", [KeyMissing("x"), SchemaTooNew("x"), FileNotFoundError("db")])
 def test_register_task_before_the_database_exists_uses_defaults(
     h: Harness, error: Exception
 ) -> None:
