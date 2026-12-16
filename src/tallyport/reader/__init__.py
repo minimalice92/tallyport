@@ -8,11 +8,18 @@ With `views_only` (the default), user SQL may read views (`v_*`) only: an
 authorizer refuses base tables, pragmas, ATTACH and every write. One limit of
 SQLite's authorizer: a bare `count(*)` of a table reports no column, so table
 row counts stay visible; no table value is.
+
+SQLite reports a read inside a view or a CTE with the innermost view or CTE name as
+its source, and the views' own CTEs (e.g. `h` in v_status) hide the view's name. So a
+read with a source passes only when the source is a view, or one of the views' own
+CTE names (learnt once by preparing each view); user SQL may not use those names, and
+a read under any other source (a CTE of the user's) must itself read a view.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import re
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -31,6 +38,12 @@ _FUNCTION: Final = 31
 _RECURSIVE: Final = 33
 _ALLOWED_ACTIONS: Final = frozenset({_READ, _SELECT, _FUNCTION, _RECURSIVE})
 _PROGRESS_STEPS: Final = 1000
+# Comments, string literals and identifiers (quoted or bare) of user SQL.
+_SQL_TOKENS: Final = re.compile(
+    r"--[^\n]*|/\*.*?(?:\*/|$)|'(?:[^']|'')*'"
+    r'|"((?:[^"]|"")*)"|`((?:[^`]|``)*)`|\[([^\]]*)\]|([A-Za-z_][A-Za-z0-9_$]*)',
+    re.DOTALL,
+)
 _REFUSED_FUNCTIONS: Final = frozenset(
     {"load_extension", "sqlcipher_export", "readfile", "writefile"}
 )
@@ -55,12 +68,46 @@ class SqlReader:
         self.conn = conn
         self.views_only = views_only
         self._views: frozenset[str] | None = None
+        self._lower_views: frozenset[str] = frozenset()
+        self._inner: frozenset[str] | None = None
 
     # --- authorization --------------------------------------------------------------------
     def _view_names(self) -> frozenset[str]:
         if self._views is None:
             self._views = frozenset(self.views())
+            self._lower_views = frozenset(v.lower() for v in self._views)
         return self._views
+
+    def _inner_names(self) -> frozenset[str]:
+        """The CTE names the views use internally (lower case), learnt by preparing
+        each view under a recording authorizer."""
+        if self._inner is None:
+            views = {v.lower() for v in self._view_names()}
+            seen: set[str] = set()
+
+            def record(
+                action: int, a1: str | None, a2: str | None, db: str | None, src: str | None
+            ) -> int:
+                if action == _READ and src is not None:
+                    seen.add(src.lower())
+                return _OK
+
+            self.conn.set_authorizer(record)
+            try:
+                for v in self._view_names():
+                    self.conn.execute(f'SELECT * FROM "{v}" LIMIT 0').fetchall()  # noqa: S608
+            finally:
+                self.conn.set_authorizer(None)
+            self._inner = frozenset(seen - views)
+        return self._inner
+
+    def _check_names(self, sql: str) -> None:
+        """Refuse user SQL that uses one of the views' internal CTE names."""
+        inner = self._inner_names()
+        for m in _SQL_TOKENS.finditer(sql):
+            name = next((g for g in m.groups() if g is not None), None)
+            if name is not None and name.lower() in inner:
+                raise NotAllowed(f"the name {name} is reserved; choose another name")
 
     def _authorize(
         self, action: int, arg1: str | None, arg2: str | None, db: str | None, source: str | None
@@ -71,8 +118,11 @@ class SqlReader:
             return _DENY if (arg2 or "").lower() in _REFUSED_FUNCTIONS else _OK
         if action != _READ or not self.views_only:
             return _OK
-        if source is not None or db is None:  # inside a view, or a CTE name
-            return _OK
+        if source is not None:
+            src = source.lower()
+            if src in self._lower_views or src in self._inner_names():
+                return _OK  # inside a view (its own CTEs included)
+            # else: inside a CTE of the user's, checked like a top-level read
         if arg1 in self._view_names():
             return _OK
         if arg2 == "" and not (arg1 or "").startswith("sqlite_"):
@@ -91,6 +141,8 @@ class SqlReader:
         """Rows as dicts. All rows (up to max_rows) are read before this returns, so
         the time limit and the authorizer cover the whole query."""
         self._view_names()
+        if self.views_only:
+            self._check_names(sql)
         deadline = time.monotonic() + timeout_s
         timed_out = False
 
