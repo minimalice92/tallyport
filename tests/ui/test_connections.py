@@ -126,7 +126,6 @@ def test_link_flow() -> None:
     callbacks: list[Any] = []
     synced: list[Trigger] = []
     opened: list[str] = []
-    sync_ok = [True]
 
     def start(args: list[str], cb: Any) -> bool:
         started.append(args)
@@ -135,22 +134,33 @@ def test_link_flow() -> None:
 
     def sync(trigger: Trigger) -> bool:
         synced.append(trigger)
-        return sync_ok[0]
+        return True
 
-    flow = c.LinkFlow(start, sync, opened.append)
+    events: list[str] = []
+
+    def open_assign(item: str) -> None:
+        events.append(f"dialog:{item}")
+        assert synced == []  # nothing syncs before the user has chosen accounts
+        opened.append(item)
+
+    flow = c.LinkFlow(
+        start, sync, open_assign, lambda: events.append("hold"), lambda: events.append("release")
+    )
     assert flow.begin()
     assert started == [["link"]]
     callbacks[0](_result(ExitCode.LINK_ABANDONED, None))
-    assert synced == [] and flow.pending_item is None  # nothing linked, nothing retried
+    assert synced == [] and opened == []  # nothing linked, nothing retried
     callbacks[0](_result(ExitCode.OK, "item_new"))
-    assert synced == [Trigger.LINK] and flow.pending_item == "item_new"
-    flow.sync_finished()
-    assert opened == ["item_new"] and flow.pending_item is None
-    flow.sync_finished()
-    assert opened == ["item_new"]
-    sync_ok[0] = False
-    callbacks[0](_result(ExitCode.OK, "item_2"))
-    assert opened == ["item_new", "item_2"]
+    assert events == ["hold", "dialog:item_new", "release"]
+    assert opened == ["item_new"] and synced == [Trigger.LINK]
+
+    def broken(item: str) -> None:
+        raise RuntimeError("dialog")
+
+    synced.clear()
+    flow2 = c.LinkFlow(start, sync, broken)
+    flow2.after_link("item_2")  # a failing dialog still releases and syncs
+    assert synced == [Trigger.LINK]
     flow.begin(Command.REPLACE, ["--old-item", "x"])
     assert started[-1] == ["replace", "--old-item", "x"]
 
@@ -183,3 +193,22 @@ def test_controller_run_command(services: Any, spawner: Any) -> None:
     services.worker.poll()
     assert done == [1] and ctl.recovery and len(told) == 1  # recovery, not a message
     assert not ctl.busy()
+
+
+def test_controller_holds_syncs(services: Any) -> None:
+    from tallyport.testing.fakes import FakeMutex
+    from tallyport.ui.controller import TrayController
+
+    class Sink:
+        def show(self, tray: object) -> None:
+            pass
+
+    ctl = TrayController(services, Sink())
+    assert ctl.hold_syncs()
+    assert "sync-test" in FakeMutex.held  # a scheduled run would skip now
+    assert not ctl.sync_now(trigger=Trigger.LINK)
+    ctl.on_wake()
+    assert not ctl.syncing
+    ctl.release_syncs()
+    assert "sync-test" not in FakeMutex.held
+    assert ctl.sync_now(trigger=Trigger.LINK)
