@@ -38,6 +38,11 @@ WORKER_KEYS = {
     "worker.imported",
     "worker.import_failed",
     "worker.imported_leftovers_not_deleted",
+    "worker.task_registered",
+    "worker.task_unregistered",
+    "worker.task_failed",
+    "worker.uninstall_cleanup_done",
+    "worker.uninstall_cleanup_partial",
 }
 STEPS = {
     "item",
