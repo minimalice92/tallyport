@@ -480,7 +480,7 @@ Tallyport ships its own MCP server in 1.0, on by default, so Claude and local AI
 - **Protocol versions.** Negotiates with the client at `initialize` and supports the current revision (2026-07-28) and the two before it, so older and newer clients both connect. It offers tools and resources only, the parts every client supports.
 - **Two ways in, same server code:**
   - **stdio** for apps that launch the server themselves (Claude Desktop, Claude Code, LM Studio): `tallyport-cli.exe mcp`.
-  - **Streamable HTTP** for apps that connect by URL (Open WebUI, which supports only this transport): hosted by the tray at `http://127.0.0.1:<port>/mcp` with a bearer token.
+  - **Streamable HTTP** for apps that connect by URL (Open WebUI, which supports only this transport): served by `tallyport-cli mcp-http`, a child process the tray starts and supervises, at `http://127.0.0.1:<port>/mcp` with a bearer token.
 - **A console program for stdio.** Windowed builds have no standard input and output, so stdio needs a console build. `tallyport-cli.exe` is the third packed executable and also carries the `query` and `describe` commands; MCP clients launch it hidden. In MCP mode it never writes anything but protocol messages to standard output: all logging goes to the log file.
 
 ### Tools
@@ -986,7 +986,7 @@ M11 AI access is part of 1.0 and runs in lane I alongside M1 to M8, so it does n
 
 **M1 Data layer (L)**
 
-- [ ] SQLCipher connection layer and key loading; product-module interface and registry, declarative field maps, schema\_drift table, settings registry (F34)
+- [x] SQLCipher connection layer and key loading; product-module interface and registry, declarative field maps, schema\_drift table, settings registry (F34)
 - [x] STRICT schema: items, accounts, transactions, balances, liabilities\_credit, recurring\_streams
 - [x] Normalization in the same transaction as raw JSON writes
 - [x] Views: transactions, spending, monthly by category, balances, card due, recurring, status; source column on every view; change-tracking columns; liabilities\_loans table; investment tables and v\_holdings\_latest (F24); amounts as integer minor units with currency codes (F27)
@@ -1003,12 +1003,12 @@ M11 AI access is part of 1.0 and runs in lane I alongside M1 to M8, so it does n
 
 **M3 Sync features (L)**
 
-- [ ] Per-Item isolation, retries with backoff, error classification; parallel two-phase pipeline with a single writer thread and the product due-schedule (F32)
-- [ ] Sync log tables (sync\_runs, sync\_run\_items)
-- [ ] Liabilities for cards; recurring streams with new and changed flags
-- [ ] Manual bank refresh; consent-expiry tracking; stale-data alert (F22)
-- [ ] Account include/exclude and nicknames; investments sync (F24) with the rolling 30-day re-fetch window; per-product not-applicable tracking; the error table from the implementation notes; add or remove accounts at a linked bank through update mode (F25)
-- [ ] Direct connection provider on the new plaid-python SDK (explicit environment, own httpx client with timeouts and pool limits); provider contract tests against Direct and a fake; replace-connection account matching (F38)
+- [x] Per-Item isolation, retries with backoff, error classification; parallel two-phase pipeline with a single writer thread and the product due-schedule (F32)
+- [x] Sync log tables (sync\_runs, sync\_run\_items)
+- [x] Liabilities for cards; recurring streams with new and changed flags
+- [x] Manual bank refresh; consent-expiry tracking; stale-data alert (F22)
+- [x] Account include/exclude and nicknames; investments sync (F24) with the rolling 30-day re-fetch window; per-product not-applicable tracking; the error table from the implementation notes; add or remove accounts at a linked bank through update mode (F25)
+- [x] Direct connection provider on the new plaid-python SDK (explicit environment, own httpx client with timeouts and pool limits); provider contract tests against Direct and a fake; replace-connection account matching (F38)
 
 **M4 Scheduling (M)**
 
@@ -1019,13 +1019,13 @@ M11 AI access is part of 1.0 and runs in lane I alongside M1 to M8, so it does n
 
 **M5 Tray and window (L)**
 
-- [ ] Tray icon with OK, syncing, warning and error states; menu with "Syncing… n%" and Cancel sync; tooltip percent; General tab gauge and taskbar progress (F32)
-- [ ] General tab: last sync, next sync, per-bank health, Items used
-- [ ] Connections tab: link, re-login, assign-accounts dialog after linking (include, nickname, group), edit groups later, Add or remove accounts per bank, revoke and remove
-- [ ] Activity tab: sync log with filters and notices; Pause syncing; Options groups with Restore defaults and settings export/import; per-kind notification choices; UI glossary file (F33)
-- [ ] Options tab: interval, start with Windows, close to tray, backup, export
-- [ ] First-run wizard and Help → How to use / What's next (F29); recovery screen (F31); toast notifications for re-login, errors, new or changed recurring charges; Help → Export diagnostics (F28)
-- [ ] Help → About (version, provider, license, third-party notices, source link, not-affiliated line), rendered from the same Markdown as the docs; Replace in the Connections tab with the match-confirm dialog (F36, F38)
+- [x] Tray icon with OK, syncing, warning and error states; menu with "Syncing… n%" and Cancel sync; tooltip percent; General tab gauge and taskbar progress (F32)
+- [x] General tab: last sync, next sync, per-bank health, Items used
+- [x] Connections tab: link, re-login, assign-accounts dialog after linking (include, nickname, group), edit groups later, Add or remove accounts per bank, revoke and remove
+- [x] Activity tab: sync log with filters and notices; Pause syncing; Options groups with Restore defaults and settings export/import; per-kind notification choices; UI glossary file (F33)
+- [x] Options tab: interval, start with Windows, close to tray, backup, export
+- [x] First-run wizard and Help → How to use / What's next (F29); recovery screen (F31); toast notifications for re-login, errors, new or changed recurring charges; Help → Export diagnostics (F28)
+- [x] Help → About (version, provider, license, third-party notices, source link, not-affiliated line), rendered from the same Markdown as the docs; Replace in the Connections tab with the match-confirm dialog (F36, F38)
 
 **M6 Backup and export (S)**
 
@@ -1035,29 +1035,29 @@ M11 AI access is part of 1.0 and runs in lane I alongside M1 to M8, so it does n
 
 **M11 AI access (M), part of 1.0, built in lane I**
 
-- [ ] Minimal MCP server on the standard library: initialize with version negotiation, tools, resources, ping, JSON-RPC errors (D11)
-- [ ] stdio transport in tallyport-cli.exe (console build, nothing but protocol on stdout)
-- [ ] Streamable HTTP transport hosted and supervised by the tray, loopback and bearer token
-- [ ] The ten tools, compact text results, caps, paging, query timeout, group filtering
-- [ ] Options → AI access, including the set-up buttons for each client
+- [x] Minimal MCP server on the standard library: initialize with version negotiation, tools, resources, ping, JSON-RPC errors (D11)
+- [x] stdio transport in tallyport-cli.exe (console build, nothing but protocol on stdout)
+- [x] Streamable HTTP transport in its own process (`tallyport-cli mcp-http`) started and supervised by the tray, loopback and bearer token (R8: the SQLite heap cap is process-wide, so it never runs inside the tray)
+- [x] The ten tools, compact text results, caps, paging, query timeout, group filtering
+- [x] Options → AI access, including the set-up buttons for each client
 - [ ] Conformance tests with the official SDK client and MCP Inspector; token-budget and 50,000-transaction tests; client smoke tests
-- [ ] docs/ai-access.md with the generated tool reference
+- [x] docs/ai-access.md with the generated tool reference
 
 **M7 Packaging (M)**
 
-- [ ] PyInstaller builds for tray app and worker, each with the app icon and Windows version info (product name, file description, version) embedded
-- [ ] Per-user Inno Setup installer (F26: no admin rights, data in the user's own AppData, scheduled task under that user): install, task registration, and optional checkboxes for desktop shortcut, Start menu entry and start with Windows (the last sets the same option as the Options tab); installer and wizard use the app icon
-- [ ] Installer "Plaid API keys" page (F30): Dashboard and Trial links, masked key fields and Skip; keys written straight to Credential Manager by the installer script through the Windows credential API. Uninstaller with keep-or-delete choices for data and secrets
+- [x] PyInstaller builds for tray app and worker, each with the app icon and Windows version info (product name, file description, version) embedded
+- [x] Per-user Inno Setup installer (F26: no admin rights, data in the user's own AppData, scheduled task under that user): install, task registration, and optional checkboxes for desktop shortcut, Start menu entry and start with Windows (the last sets the same option as the Options tab); installer and wizard use the app icon
+- [x] Installer "Plaid API keys" page (F30): Dashboard and Trial links, masked key fields and Skip; keys written straight to Credential Manager by the installer script through the Windows credential API. Uninstaller with keep-or-delete choices for data and secrets
 - [ ] Upgrade from the previous version with migration; AppMutex plus a --quit command so upgrades close the tray cleanly; release workflow installs a pinned Inno Setup on the pinned Windows runner
-- [ ] Branding module drives every name, icon, version-info field and the Inno Setup AppId; LICENSE and THIRD-PARTY-NOTICES ship beside the executables and on the installer's license page
+- [x] Branding module drives every name, icon, version-info field and the Inno Setup AppId; LICENSE and THIRD-PARTY-NOTICES ship beside the executables and on the installer's license page
 - [ ] Release workflow: SHA-256 checksums, a CycloneDX SBOM, build-provenance attestations for each executable, the installer and the SBOM, and a signing step that runs only when signing secrets exist; docs/releasing.md
 
 **M8 Documentation (M)**
 
-- [ ] The documentation set in Documentation and repository files, starting with the README: what it is, not affiliated with Plaid, Plaid Trial setup, install, first link, Item budget warning
-- [ ] Schema and view reference with every column
-- [ ] Integration guide: SQL, Python, CSV to Sheets, an AI tool through a read-only view
-- [ ] Security notes and troubleshooting; "Adding a product" guide with the template module; docs/decisions/ records
+- [x] The documentation set in Documentation and repository files, starting with the README: what it is, not affiliated with Plaid, Plaid Trial setup, install, first link, Item budget warning
+- [x] Schema and view reference with every column
+- [x] Integration guide: SQL, Python, CSV to Sheets, an AI tool through a read-only view
+- [x] Security notes and troubleshooting; "Adding a product" guide with the template module; docs/decisions/ records
 
 **M9 Real banks and soak (30 days)**
 
