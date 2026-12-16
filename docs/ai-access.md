@@ -1,4 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
+<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # AI access
 
 Tallyport has a built-in, read-only server that AI apps can use to answer questions

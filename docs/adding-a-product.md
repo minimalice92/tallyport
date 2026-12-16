@@ -1,4 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
+<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # Adding a product
 
 For contributors. Every Plaid product Tallyport syncs (transactions, liabilities, investments, recurring) is one **product module**: a class implementing `ProductModule` in `src/tallyport/contracts/products.py`, registered in one list in `src/tallyport/products/__init__.py`. The sync loop, progress bar, error handling, Connections tab and catalog talk only to that interface. A new product is a new module plus its migration, catalog entries, recorded fixtures and tests; **nothing in the core changes** (CLAUDE.md rule 23). If you find yourself adding `if product == ...` to the sync engine, stop: the interface is missing something, and that is a contract change for the coordinator.

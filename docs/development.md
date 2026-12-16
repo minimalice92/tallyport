@@ -1,3 +1,5 @@
+<img src="../assets/icons/tallyport.svg" alt="Tallyport logo" width="48" height="48">
+
 # Development
 
 Tallyport is developed on Windows 10 or 11 with Python 3.14 (64-bit). Everything runs against Plaid Sandbox; never use real bank data or Production keys.
