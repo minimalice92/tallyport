@@ -198,12 +198,12 @@ def test_real_process_writes_only_protocol_to_stdout(db: Path, tmp_path: Path) -
             f"""
             import sys
             from pathlib import Path
-            from tallyport.branding import identity
-            from tallyport.cli.main import main
-            from tallyport.testing import fixture_db
-            from tallyport.testing.fakes import MemorySecretStore
+            from {identity.__module__} import identity
+            from {cli.__name__} import main
+            from {fixture_db.__name__} import FIXTURE_KEY
+            from {MemorySecretStore.__module__} import MemorySecretStore
             print("noise before the server starts")
-            s = MemorySecretStore({{identity().cred_db_key: fixture_db.FIXTURE_KEY.hex()}})
+            s = MemorySecretStore({{identity().cred_db_key: FIXTURE_KEY.hex()}})
             code = main(["mcp"], store=s, db_path=Path({str(db)!r}),
                         local_appdata={str(tmp_path)!r})
             sys.exit(code)
