@@ -205,7 +205,8 @@ class HttpChild:
         if status is None or status.get("instance") != instance:
             return None
         port = status.get("port")
-        return port if isinstance(port, int) else None
+        valid = isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535
+        return port if valid else None
 
     @property
     def url(self) -> str | None:

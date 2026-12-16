@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 
 from tallyport.branding import identity
+from tallyport.mcp import data, protocol
 from tallyport.mcp import http as mcp_http
-from tallyport.mcp import protocol
 from tallyport.mcp.server import build_server, reader_opener
 from tallyport.secrets.scrubber import default_scrubber
 from tallyport.testing.fakes import MemorySecretStore
@@ -208,44 +208,14 @@ def test_stop_and_restart(host: mcp_http.HttpHost) -> None:
     assert host.running and call(host, req(1, "ping"))[0] == 200
 
 
-def test_supervisor_restarts_with_backoff_and_reports_ports(master_db: Path) -> None:
+def test_start_refuses_an_uncapped_process(
+    master_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(data, "heap_cap_enabled", lambda: False)
     store = fixture_store()
     h = mcp_http.HttpHost(build_server(reader_opener(store, path=master_db)), store, port=0)
-    seen: list[int | None] = []
-    sup = mcp_http.HttpSupervisor(h, on_change=seen.append, sleep=lambda s: None)
-    try:
-        assert sup.step() == sup.check_every_s and h.running and seen == [h.port]
-        assert sup.step() == sup.check_every_s  # healthy: nothing to do
-        h.stop()  # the server died
-        sup.step()
-        assert h.running and len(seen) in (1, 2)
-    finally:
-        h.stop()
-
-    class Failing(mcp_http.HttpHost):
-        def start(self) -> int:
-            raise OSError("no")
-
-    bad = Failing(build_server(reader_opener(store)), store, port=0)
-    seen.clear()
-    sup = mcp_http.HttpSupervisor(bad, on_change=seen.append, max_backoff_s=10)
-    waits = [sup.step() for _ in range(6)]
-    assert waits == [2.0, 4.0, 8.0, 10.0, 10.0, 10.0] and seen == [None]
-
-
-def test_supervisor_thread(master_db: Path) -> None:
-    store = fixture_store()
-    h = mcp_http.HttpHost(build_server(reader_opener(store, path=master_db)), store, port=0)
-    sup = mcp_http.HttpSupervisor(h, check_every_s=0.01)
-    sup.start()
-    try:
-        for _ in range(500):
-            if h.running:
-                break
-            time.sleep(0.01)
-        assert h.running
-    finally:
-        sup.stop()
+    with pytest.raises(mcp_http.UncappedProcess):
+        h.start()
     assert not h.running
 
 
