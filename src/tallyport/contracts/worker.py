@@ -59,6 +59,13 @@ class Command(StrEnum):
     # module recognises). Deleting the database, logs and Credential Manager entries
     # is the installer's own step after this returns.
     UNINSTALL_CLEANUP = "uninstall-cleanup"
+    # purge-account --account-key K --status-file F : permanently delete the stored
+    # Plaid rows (transactions, balances, liabilities, holdings, investment
+    # transactions) of one EXCLUDED account; refuses an included account (exit 64).
+    # The account_keys row, nickname and group stay, so re-including it later starts
+    # clean. Writes an `exclude` resync marker (an existing reason, so the view's
+    # documented values stay). The tray confirms first. Added in v5.
+    PURGE_ACCOUNT = "purge-account"
 
 
 class Trigger(StrEnum):
