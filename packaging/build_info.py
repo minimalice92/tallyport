@@ -38,8 +38,16 @@ TRAY_DOCS: Final = ("docs/user-guide.md",)
 # Declared by wxPython but unused; the M0 spike showed the app runs without it.
 EXCLUDES: Final = ("numpy", "tkinter", f"{PACKAGE}.testing")
 # Loaded with importlib (lane B's wincred, lane D's log set-up), so PyInstaller's
-# import analysis can't see them.
-WIN32_HIDDEN_IMPORTS: Final = ("win32cred", "pywintypes", "win32api", "win32con")
+# import analysis can't see them. pywin32 itself imports win32timezone from C when
+# CredRead converts a credential's LastWritten time: without it every credential read
+# in a built executable fails with ModuleNotFoundError.
+WIN32_HIDDEN_IMPORTS: Final = (
+    "win32cred",
+    "pywintypes",
+    "win32api",
+    "win32con",
+    "win32timezone",
+)
 
 # Worker commands the installer runs. PENDING contract (contracts/worker.py has no such
 # commands yet): the coordinator adds them or tells lane H the real names.

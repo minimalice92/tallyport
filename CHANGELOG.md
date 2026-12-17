@@ -9,6 +9,7 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 ### Integration gate: fixes from the owner's checklist
 
 - **Credential Manager write:** the first launch after install crashed with "Objects of type 'bytes' can not be converted to Unicode" while storing the new database key. pywin32's `CredWrite` takes the credential blob as text and stores it as UTF-16-LE, so the store now passes the text form; the stored bytes are unchanged and still match `credhelper.dll`. The test fake now rejects bytes as pywin32 does, and CI runs the live Credential Manager and Windows tests (throwaway `<app-id>-test-*` entries only).
+- **Built executables:** every Credential Manager read failed with `No module named 'win32timezone'`, which pywin32 imports from C, so PyInstaller never saw it. It is now a hidden import, and the packaging workflow checks that every hidden import is inside each built executable.
 
 ### Integration gate: wiring
 

@@ -84,6 +84,11 @@ jobs:
       - name: Build the three executables (PyInstaller)
         run: python packaging/build.py exes
 
+      - name: Bundle contents (every hidden import is inside each executable)
+        env:
+          BUNDLE_DIR: ${{ github.workspace }}\dist\bin
+        run: python -m pytest tests/packaging/test_bundle_contents.py -v
+
       - name: Sign executables and credhelper
         if: env.HAS_SIGNING == 'true'
         env:
