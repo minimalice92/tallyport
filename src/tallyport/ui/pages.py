@@ -128,7 +128,12 @@ def _restart(app: Any, *, sync: bool = False) -> None:  # pragma: no cover (disp
     if services is None:
         app.app.ExitMainLoop()
         return
-    app.app.tray_app = TrayApp(app.app, services, open_tab="general" if not sync else None)
+    app.app.tray_app = TrayApp(
+        app.app,
+        services,
+        open_tab="general" if not sync else None,
+        exit_fallback_s=app.exit_fallback_s,
+    )
     if sync:
         app.app.tray_app.controller.sync_now()
 

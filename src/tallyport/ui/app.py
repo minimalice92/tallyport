@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
+import threading
 from collections.abc import Sequence
 from typing import Any
 
@@ -18,6 +20,11 @@ from tallyport.branding import identity
 from tallyport.ui.traystate import Action
 
 log = logging.getLogger(__name__)
+
+# After Quit has closed the database, the process ends this long later even if a
+# dialog's own event loop is still running. The installer waits 5 s for the tray to
+# go (QuitTray in installer/setup.iss), so this stays well under that.
+EXIT_FALLBACK_S = 2.0
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -39,7 +46,14 @@ def split_action(action: str) -> tuple[str, str]:
 
 
 class TrayApp:  # pragma: no cover (needs a display; gui marker and hands-on checks)
-    def __init__(self, wx_app: Any, services: Any, *, open_tab: str | None) -> None:
+    def __init__(
+        self,
+        wx_app: Any,
+        services: Any,
+        *,
+        open_tab: str | None,
+        exit_fallback_s: float | None = None,
+    ) -> None:
         import wx
 
         from tallyport.ui import pages
@@ -50,6 +64,8 @@ class TrayApp:  # pragma: no cover (needs a display; gui marker and hands-on che
 
         self.wx = wx
         self.app = wx_app
+        self.exit_fallback_s = exit_fallback_s
+        self.quitting = False
         self.services = services
         self.tray = TrayIcon(self._menu, self.on_action)
         self.controller = TrayController(services, self.tray)
@@ -137,8 +153,31 @@ class TrayApp:  # pragma: no cover (needs a display; gui marker and hands-on che
         show_message(parent, msg)
 
     def quit(self) -> None:
+        """End the tray. A modal dialog (the first-run wizard, a message, Options
+        dialogs) runs its own event loop, which ExitMainLoop alone does not end: the
+        installer's --quit then left the process running and the upgrade stopped."""
+        if self.quitting:
+            return
+        self.quitting = True
         self.shutdown()
+        wx = self.wx
+        for w in list(wx.GetTopLevelWindows()):
+            try:
+                if isinstance(w, wx.Dialog) and w.IsModal():
+                    w.EndModal(wx.ID_CANCEL)
+            except Exception:
+                log.exception("could not close a dialog on quit")
+        # A dialog's loop handles pending calls while it ends, so one ExitMainLoop (or
+        # a CallAfter) can land there instead of the main loop: keep asking until the
+        # main loop has ended.
         self.app.ExitMainLoop()
+        self.exit_timer = wx.Timer()
+        self.exit_timer.Bind(wx.EVT_TIMER, lambda _e: self.app.ExitMainLoop())
+        self.exit_timer.Start(50)
+        if self.exit_fallback_s is not None:
+            t = threading.Timer(self.exit_fallback_s, _exit_now)
+            t.daemon = True
+            t.start()
 
     def shutdown(self) -> None:
         """Close the tray, the window and the database, keeping the process (restore
@@ -153,6 +192,12 @@ class TrayApp:  # pragma: no cover (needs a display; gui marker and hands-on che
             self.services.close()
         except Exception:
             log.exception("closing services failed")
+
+
+def _exit_now() -> None:  # pragma: no cover (ends the process)
+    log.warning("the tray did not end after Quit; ending the process")
+    logging.shutdown()
+    os._exit(0)
 
 
 def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover (whole process)
@@ -180,7 +225,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover (whole p
     services = pages.start_services(ident)
     if services is None:
         return 1
-    wx_app.tray_app = TrayApp(wx_app, services, open_tab=args.tab)
+    wx_app.tray_app = TrayApp(wx_app, services, open_tab=args.tab, exit_fallback_s=EXIT_FALLBACK_S)
     wx_app.MainLoop()
     del instance
     return 0
