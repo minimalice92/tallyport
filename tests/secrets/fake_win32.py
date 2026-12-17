@@ -43,8 +43,12 @@ class FakeWin32Cred:
             raise FakeWinError(self.fail_write, "CredWrite", "fake failure")
         assert cred["Type"] == self.CRED_TYPE_GENERIC
         assert cred["Persist"] == self.CRED_PERSIST_LOCAL_MACHINE
-        assert isinstance(cred["CredentialBlob"], bytes)
-        self.creds[cred["TargetName"]] = dict(cred)
+        blob = cred["CredentialBlob"]
+        if isinstance(blob, bytes):  # what the real pywin32 does
+            raise TypeError("Objects of type 'bytes' can not be converted to Unicode.")
+        assert isinstance(blob, str)
+        # Windows stores the text as UTF-16-LE, and CredRead returns those bytes.
+        self.creds[cred["TargetName"]] = {**cred, "CredentialBlob": blob.encode("utf-16-le")}
 
     def CredDelete(self, target: str, type_: int, flags: int = 0) -> None:
         self.calls.append(("delete", target))
