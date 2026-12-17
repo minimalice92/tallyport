@@ -68,6 +68,40 @@ def test_assign_dialog(wx_app: Any, services: Services) -> None:
     dlg.Destroy()
 
 
+def test_quit_ends_the_loop_with_the_wizard_open(wx_app: Any, services: Services) -> None:
+    """The installer's --quit while the first-run wizard (a modal dialog) is open: the
+    main loop must still end."""
+    import wx
+
+    from tallyport.ui.app import TrayApp
+    from tallyport.ui.pages import ui_state_file
+    from tallyport.ui.uistate import UiState
+
+    ui_state_file(services).save(UiState(wizard_done=False))  # the wizard opens
+    app = TrayApp(wx_app, services, open_tab=None)
+    seen: dict[str, bool] = {}
+
+    def quit_inside_wizard() -> None:
+        seen["modal"] = any(
+            isinstance(w, wx.Dialog) and w.IsModal() for w in wx.GetTopLevelWindows()
+        )
+        app.quit()
+
+    def watchdog() -> None:  # a failing test must not hang the run
+        seen["hung"] = True
+        for w in wx.GetTopLevelWindows():
+            if isinstance(w, wx.Dialog) and w.IsModal():
+                w.EndModal(wx.ID_CANCEL)
+        wx_app.ExitMainLoop()
+
+    wx.CallLater(800, quit_inside_wizard)
+    dog = wx.CallLater(8000, watchdog)
+    wx_app.MainLoop()
+    dog.Stop()
+    assert seen.get("modal"), "the wizard was not open when Quit came"
+    assert not seen.get("hung"), "the main loop did not end after Quit"
+
+
 def test_help_recovery_and_wizard(wx_app: Any, services: Services) -> None:
     from tallyport.ui.controller import TrayController
     from tallyport.ui.uistate import UiState

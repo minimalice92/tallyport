@@ -10,6 +10,7 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 - **Credential Manager write:** the first launch after install crashed with "Objects of type 'bytes' can not be converted to Unicode" while storing the new database key. pywin32's `CredWrite` takes the credential blob as text and stores it as UTF-16-LE, so the store now passes the text form; the stored bytes are unchanged and still match `credhelper.dll`. The test fake now rejects bytes as pywin32 does, and CI runs the live Credential Manager and Windows tests (throwaway `<app-id>-test-*` entries only).
 - **Built executables:** every Credential Manager read failed with `No module named 'win32timezone'`, which pywin32 imports from C, so PyInstaller never saw it. It is now a hidden import, and the packaging workflow checks that every hidden import is inside each built executable.
+- **Upgrade over a running tray:** the installer's `--quit` left the tray running when a modal dialog (such as the first-run wizard) was open, so a silent upgrade stopped at "Tallyport is currently running". Quit now ends open modal dialogs and keeps asking the main loop to end; if the process is still alive 2 s after the database is closed, it ends itself.
 
 ### Integration gate: wiring
 
