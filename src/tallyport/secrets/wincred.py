@@ -95,12 +95,17 @@ class Win32CredApi:
 
     def write(self, target: str, blob: bytes) -> None:
         cred, error = self._modules()
+        # pywin32's CredWrite takes the blob as text and stores it as UTF-16-LE (it
+        # rejects bytes with a TypeError); CredRead hands back those bytes. So pass the
+        # text form of our UTF-16-LE blob: the stored bytes are exactly `blob`, the same
+        # as the installer's credhelper.dll writes.
+        text = blob.decode(BLOB_ENCODING)
         try:
             cred.CredWrite(
                 {
                     "Type": CRED_TYPE_GENERIC,
                     "TargetName": target,
-                    "CredentialBlob": blob,
+                    "CredentialBlob": text,
                     "Persist": CRED_PERSIST_LOCAL_MACHINE,
                 },
                 0,

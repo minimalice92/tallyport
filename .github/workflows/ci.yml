@@ -45,6 +45,12 @@ jobs:
         run: mypy
 
       - name: Tests with coverage floor (recorded, no network)
+        # The live Credential Manager and Windows tests write only throwaway
+        # <app-id>-test-<random> entries and tasks and remove them; the fakes alone
+        # once let a pywin32 type mismatch through to the installer.
+        env:
+          LIVE_WINCRED_TESTS: "1"
+          WINDOWS_LIVE_TESTS: "1"
         run: |
           coverage run -m pytest -m "not sandbox"
           coverage report

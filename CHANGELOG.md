@@ -6,6 +6,10 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Integration gate: fixes from the owner's checklist
+
+- **Credential Manager write:** the first launch after install crashed with "Objects of type 'bytes' can not be converted to Unicode" while storing the new database key. pywin32's `CredWrite` takes the credential blob as text and stores it as UTF-16-LE, so the store now passes the text form; the stored bytes are unchanged and still match `credhelper.dll`. The test fake now rejects bytes as pywin32 does, and CI runs the live Credential Manager and Windows tests (throwaway `<app-id>-test-*` entries only).
+
 ### Integration gate: wiring
 
 - **Worker, tray and CLI** now run on the real pieces through direct imports: `worker/wiring.py` and `ui/wiring.py`. The `ServicesNotWired` stubs are gone.
