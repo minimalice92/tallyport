@@ -625,3 +625,17 @@ def test_threaded_purge_account() -> None:
         assert tw.purge_account(key)["transactions"] > 0
     finally:
         tw.close()
+
+
+def test_close_interrupted_runs(w: DbSyncWriter) -> None:
+    left = w.begin_run("manual", "1.0")
+    done = w.begin_run("manual", "1.0")
+    w.finish_run(done, "ok", None)
+    assert w.close_interrupted_runs() == 1
+    assert one(w, "SELECT result, error_summary FROM sync_runs WHERE run_id = ?", left) == (
+        "failed",
+        "interrupted",
+    )
+    assert one(w, "SELECT finished_at FROM sync_runs WHERE run_id = ?", left)[0]
+    assert one(w, "SELECT result FROM sync_runs WHERE run_id = ?", done) == ("ok",)
+    assert w.close_interrupted_runs() == 0

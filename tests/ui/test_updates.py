@@ -106,3 +106,34 @@ def test_watcher_quiet_cases(services: Any, tmp_path: Path) -> None:
     w.source = broken
     w.read()  # only logged
     assert ctl.release == REL
+
+
+def test_watcher_says_nothing_while_a_sync_runs(
+    services: Any, spawner: Any, tmp_path: Path
+) -> None:
+    """The background update check used to call busy(), which tells the user "busy
+    with a sync" every time it polled during a sync (owner's checklist)."""
+    clock = [1000.0]
+    ctl = TrayController(services, Sink(), mono=lambda: clock[0])
+    told: list[Any] = []
+
+    class Win:
+        def status_changed(self) -> None:
+            pass
+
+        def progress_changed(self) -> None:
+            pass
+
+        def message(self, msg: Any) -> None:
+            told.append(msg)
+
+    ctl.listeners.append(Win())
+    w = up.UpdateWatcher(ctl, UiStateFile(tmp_path / "s.json"), Recorder(), source=lambda _s: None)
+    clock[0] += up.FIRST_CHECK_AFTER_S
+    ctl.syncing = True
+    for _ in range(3):
+        w.status_changed()
+    assert told == [] and spawner.started == []
+    ctl.syncing = False
+    w.status_changed()
+    assert "check-update" in spawner.last.args and told == []

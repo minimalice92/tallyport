@@ -60,6 +60,7 @@ TEXT: Final[Mapping[str, str]] = {
     "button.cancel": "Cancel",
     "button.apply": "&Apply",
     "button.close": "Close",
+    "button.help": "&Help",
     "button.copy_details": "Copy &details",
     "button.yes": "&Yes",
     "button.no": "&No",

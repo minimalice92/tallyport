@@ -37,7 +37,7 @@ The window has four tabs. Each tray menu item opens the tab it concerns.
 - **Activity:** every sync, newest first, and notices such as a new recurring charge. Filter by bank, or show only problems.
 - **Options:** sync times, startup, notifications, backups, CSV export, advanced settings and AI access. Each option has a line of explanation under it. **Restore defaults** puts a group back the way it came.
 
-OK saves and closes, Cancel closes without saving, Apply saves and keeps the window open. Closing the window keeps Tallyport in the tray; choose **Exit** from the tray menu to stop it. Scheduled syncs keep running even when the tray app is closed.
+**Help** (or F1) opens this guide and About. OK saves and closes, Cancel closes without saving, Apply saves and keeps the window open. Closing the window keeps Tallyport in the tray; choose **Exit** from the tray menu to stop it. Scheduled syncs keep running even when the tray app is closed.
 
 ### Adding a bank
 
@@ -52,7 +52,7 @@ If you close Plaid's page before finishing, nothing is connected and no connecti
 
 ### Changing a bank
 
-Select a bank in **Connections**, then:
+Select a bank in **Connections**, or right-click it (or one of its accounts) for the same choices as a menu:
 
 - **Re-login:** when the bank asks you to sign in again.
 - **Add or remove accounts:** you opened a new account at that bank, or want to stop sharing one. This uses no new connection.

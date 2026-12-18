@@ -42,8 +42,10 @@ class MainWindow(wx.Frame):  # pragma: no cover (needs a display)
         *,
         close_to_tray: Callable[[], bool],
         on_quit: Callable[[], None],
+        on_help: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(None, title=t("window.title"))
+        self._on_help = on_help
         self.controller = controller
         self._close_to_tray = close_to_tray
         self._on_quit = on_quit
@@ -62,11 +64,16 @@ class MainWindow(wx.Frame):  # pragma: no cover (needs a display)
         self.cancel.Bind(wx.EVT_BUTTON, self._on_cancel)
         self.apply.Bind(wx.EVT_BUTTON, self._on_apply)
         buttons = wx.BoxSizer(wx.HORIZONTAL)
+        if on_help is not None:  # Help (and About from there) without the tray menu
+            self.help = wx.Button(panel, wx.ID_HELP, t("button.help"))
+            self.help.Bind(wx.EVT_BUTTON, lambda _e: self._show_help())
+            buttons.Add(self.help, 0)
+        buttons.AddStretchSpacer()
         for b in (self.ok, self.cancel, self.apply):
             buttons.Add(b, 0, wx.LEFT, self.FromDIP(6))
         root = wx.BoxSizer(wx.VERTICAL)
         root.Add(self.book, 1, wx.EXPAND | wx.ALL, self.FromDIP(8))
-        root.Add(buttons, 0, wx.ALIGN_RIGHT | wx.LEFT | wx.RIGHT | wx.BOTTOM, self.FromDIP(8))
+        root.Add(buttons, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, self.FromDIP(8))
         panel.SetSizer(root)
         self.SetMinClientSize(self.FromDIP(wx.Size(620, 520)))
         self.Fit()
@@ -120,9 +127,15 @@ class MainWindow(wx.Frame):  # pragma: no cover (needs a display)
         self.update_buttons()
         self._hide_or_quit()
 
+    def _show_help(self) -> None:
+        if self._on_help is not None:
+            self._on_help()
+
     def _on_key(self, event: wx.KeyEvent) -> None:
         if event.GetKeyCode() == wx.WXK_ESCAPE:
             self._on_cancel(wx.CommandEvent())
+        elif event.GetKeyCode() == wx.WXK_F1:
+            self._show_help()
         else:
             event.Skip()
 

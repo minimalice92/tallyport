@@ -336,9 +336,13 @@ class TrayController:
         if self.ai is not None:
             self.ai.resume()
 
+    def is_busy(self) -> bool:
+        """A worker command or a sync is running. Says nothing: for background checks."""
+        return bool(self.syncing or self.s.worker.running())
+
     def busy(self) -> bool:
-        """A worker command or a sync is running: Link and similar must wait."""
-        if self.syncing or self.s.worker.running():
+        """is_busy for something the user asked for: tells them to wait."""
+        if self.is_busy():
             self.tell(UserMessage(t("worker.busy"), "", is_error=False))
             return True
         return False

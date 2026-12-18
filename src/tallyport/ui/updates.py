@@ -93,7 +93,7 @@ class UpdateWatcher:
     def status_changed(self) -> None:
         if self.c.recovery:
             return
-        if self.due() and not self.c.busy():
+        if self.due() and not self.c.is_busy():  # background: never a message
             self.last_check = self.c.mono()
             self.c.run_command([Command.CHECK_UPDATE.value], lambda _r: self.read(), quiet=True)
         self.read()

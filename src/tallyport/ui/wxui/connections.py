@@ -190,8 +190,10 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         self.tree.AppendColumn(t("connections.col_name"), width=self.FromDIP(300))
         self.tree.AppendColumn(t("connections.col_detail"), width=self.FromDIP(240))
         self.tree.Bind(dv.EVT_TREELIST_SELECTION_CHANGED, lambda _e: self._update_buttons())
+        self.tree.Bind(dv.EVT_TREELIST_ITEM_CONTEXT_MENU, self._on_context_menu)
         self.empty = wx.StaticText(self, label=t("connections.empty"))
         self.buttons: dict[str, wx.Button] = {}
+        self.handlers: dict[str, Callable[[Any], None]] = {}
         grid = wx.GridSizer(cols=4, vgap=gap, hgap=gap)
         for key, handler in (
             ("add", self._on_add),
@@ -208,6 +210,7 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
             b = wx.Button(self, label=t(f"connections.{key}"))
             b.Bind(wx.EVT_BUTTON, handler)
             self.buttons[key] = b
+            self.handlers[key] = handler
             grid.Add(b, 0, wx.EXPAND)
         root = wx.BoxSizer(wx.VERTICAL)
         root.Add(self.empty, 0, wx.ALL, gap)
@@ -237,6 +240,22 @@ class ConnectionsPage(wx.Panel):  # pragma: no cover (needs a display)
         self.empty.Show(not self.nodes)
         self._update_buttons()
         self.Layout()
+
+    def _on_context_menu(self, event: Any) -> None:
+        """Right-click a bank or an account: the buttons that apply to it, as a menu."""
+        item = event.GetItem()
+        if item.IsOk():
+            self.tree.Select(item)
+        self._update_buttons()
+        menu = wx.Menu()
+        for key in model.CONTEXT_ACTIONS:
+            button = self.buttons[key]
+            if button.IsEnabled():
+                entry = menu.Append(wx.ID_ANY, button.GetLabel())
+                self.Bind(wx.EVT_MENU, self.handlers[key], entry)
+        if menu.GetMenuItemCount():
+            self.PopupMenu(menu)
+        menu.Destroy()
 
     def _selected(self) -> tuple[BankNode | None, AccountNode | None]:
         item = self.tree.GetSelection()

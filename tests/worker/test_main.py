@@ -209,6 +209,12 @@ class Services:
     def finish_run(self, run_id: int, result: str, error_summary: str | None) -> None:
         self.runs[run_id][2:] = [result, error_summary]
 
+    def close_interrupted_runs(self) -> int:
+        stale = [r for r in self.runs.values() if r[2] == "running"]
+        for r in stale:
+            r[2:] = ["failed", "interrupted"]
+        return len(stale)
+
     def sync_engine(self, run_id: int) -> Engine:
         return Engine(self, run_id)
 
@@ -1005,3 +1011,17 @@ def test_purge_account_waits_its_turn_behind_a_sync(h: Harness) -> None:
     assert h.run("purge-account", "--account-key", "key-x") == ExitCode.SKIPPED_RUNNING
     assert h.svc.purged == []
     other.release()
+
+
+def test_a_run_left_running_by_a_killed_worker_is_closed(h: Harness) -> None:
+    """A worker killed mid-run leaves its sync_runs row running, and the tray showed
+    "running since" for good. The next worker that holds the locks closes it."""
+    h.svc.runs[1] = ["manual", False, "running", None]  # the killed worker's run
+    other = FakeMutex(IDENT.mutex_sync)
+    assert other.acquire()
+    assert h.run("sync", "--no-jitter") == ExitCode.SKIPPED_RUNNING
+    assert h.svc.runs[1][2:] == ["running", None]  # without the locks: left alone
+    other.release()
+    assert h.run("sync", "--no-jitter") == ExitCode.OK
+    assert h.svc.runs[1][2:] == ["failed", "interrupted"]
+    assert all(r[2] != "running" for r in h.svc.runs.values())
