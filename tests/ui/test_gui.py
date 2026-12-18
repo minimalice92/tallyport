@@ -48,6 +48,12 @@ def test_tray_and_window(wx_app: Any, services: Services) -> None:
         pump(wx_app, 100)
     menu = app.tray.CreatePopupMenu()
     assert menu.GetMenuItemCount() > 5
+    from tallyport.ui.connections import CONTEXT_ACTIONS
+
+    page = app.window.page("connections")
+    assert set(page.buttons) == {"add", *CONTEXT_ACTIONS}  # right-click offers every action
+    assert set(page.handlers) == set(page.buttons)
+    assert app.window.help.GetLabel()  # Help (and About) from the window
     app.controller.sync_now()
     pump(wx_app, 300)
     app.quit()

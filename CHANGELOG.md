@@ -8,6 +8,10 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ### Integration gate: fixes from the owner's checklist
 
+- **"Busy with a sync" for no reason:** the background update check asked the controller whether it was busy in a way that also showed that message, so it appeared every few minutes during a sync. Background checks now ask quietly.
+- **"Last sync: running since" for good:** a worker that was killed mid-run left its run marked running. The next worker that holds the sync locks records such runs as failed ("interrupted").
+- **Connections:** right-click a bank or an account for its actions as a menu.
+- **Window:** a Help button (and F1) opens Help and About without the tray menu.
 - **Credential Manager write:** the first launch after install crashed with "Objects of type 'bytes' can not be converted to Unicode" while storing the new database key. pywin32's `CredWrite` takes the credential blob as text and stores it as UTF-16-LE, so the store now passes the text form; the stored bytes are unchanged and still match `credhelper.dll`. The test fake now rejects bytes as pywin32 does, and CI runs the live Credential Manager and Windows tests (throwaway `<app-id>-test-*` entries only).
 - **Built executables:** every Credential Manager read failed with `No module named 'win32timezone'`, which pywin32 imports from C, so PyInstaller never saw it. It is now a hidden import, and the packaging workflow checks that every hidden import is inside each built executable.
 - **Upgrade over a running tray:** the installer's `--quit` left the tray running when a modal dialog (such as the first-run wizard) was open, so a silent upgrade stopped at "Tallyport is currently running". Quit now ends open modal dialogs and keeps asking the main loop to end; if the process is still alive 2 s after the database is closed, it ends itself.

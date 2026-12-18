@@ -286,6 +286,9 @@ class RealWorkerServices:
         self._run_triggers[run_id] = trigger
         return run_id
 
+    def close_interrupted_runs(self) -> int:
+        return self.writer.close_interrupted_runs()
+
     def finish_run(self, run_id: int, result: str, error_summary: str | None) -> None:
         self.writer.finish_run(run_id, result, error_summary)
         trigger = self._run_triggers.pop(run_id, "")

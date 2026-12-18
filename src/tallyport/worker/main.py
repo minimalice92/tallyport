@@ -334,6 +334,7 @@ class Worker:
                 message_key=MessageKey.SKIPPED_RUNNING,
             )
         try:
+            self._close_interrupted()
             outcome = self._run_sync(trigger, refresh)
         finally:
             locks.release()
@@ -412,6 +413,17 @@ class Worker:
             log.exception("release check failed")
 
     # --- connections ---------------------------------------------------------------------
+    def _close_interrupted(self) -> None:
+        """With the locks held no other run can be going: any still marked running was
+        cut off. Never fails the command for it."""
+        try:
+            closed = self.s.close_interrupted_runs()
+        except Exception as ex:
+            log.warning("could not close interrupted runs: %s", type(ex).__name__)
+            return
+        if closed:
+            log.info("closed %s interrupted run(s)", closed)
+
     def _with_locks(
         self, command: Command, fn: Callable[[], Outcome], wait_s: float = LOCK_WAIT_S
     ) -> Outcome:
@@ -419,6 +431,7 @@ class Worker:
         if not locks.acquire(wait_s):
             return self._status(command, ExitCode.SKIPPED_RUNNING, message_key=MessageKey.BUSY)
         try:
+            self._close_interrupted()
             return fn()
         finally:
             locks.release()

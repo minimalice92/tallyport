@@ -51,6 +51,8 @@ TRACKING: Final = frozenset({"added_run_id", "changed_run_id"})
 BOOKKEEPING: Final = frozenset({"last_synced_at"})
 # The product whose batch makes a commit a sync of data (stamps items.last_synced_at).
 SYNCED_PRODUCT: Final = "transactions"
+# error_summary of a run cut off by a killed worker (close_interrupted_runs).
+INTERRUPTED: Final = "interrupted"
 # Placeholders for the NOT NULL columns of a minimal items row (written right after a
 # token exchange, rule 17); the details commit that follows fills them in.
 ITEM_PLACEHOLDERS: Final = {"institution_name": "", "status": "active", "plaid_json": "{}"}
@@ -181,6 +183,18 @@ class DbSyncWriter:
                 (trigger, self.clock(), RunResult.RUNNING.value, int(refresh), app_version),
             )
             return int(cur.lastrowid)
+
+    def close_interrupted_runs(self) -> int:
+        """Runs still marked running when a worker holds the sync locks were cut off
+        (the worker was killed or the PC lost power): record them as failed so the
+        tray stops showing "running since". Called only with the locks held."""
+        with transaction(self.conn):
+            cur = self.conn.execute(
+                "UPDATE sync_runs SET finished_at = ?, result = ?, error_summary = ?"
+                " WHERE finished_at IS NULL AND result = ?",
+                (self.clock(), RunResult.FAILED.value, INTERRUPTED, RunResult.RUNNING.value),
+            )
+            return int(cur.rowcount)
 
     def finish_run(self, run_id: int, result: str, error_summary: str | None) -> None:
         with transaction(self.conn):
@@ -846,6 +860,9 @@ class ThreadedSyncWriter:
         return int(
             self._submit(lambda w: w.begin_run(trigger, app_version, refresh=refresh)).result()
         )
+
+    def close_interrupted_runs(self) -> int:
+        return int(self._submit(lambda w: w.close_interrupted_runs()).result())
 
     def commit_item(self, update: ItemUpdate) -> None:
         self.submit_item(update).result()

@@ -16,7 +16,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from tallyport.contracts.provider import Limits
 from tallyport.contracts.storage import UserDataStore
@@ -68,6 +68,20 @@ def account_detail(a: AccountRow) -> str:
         parts.append(t("connections.closed"))
     parts.append(t("connections.included") if a.included else t("connections.excluded"))
     return " · ".join(parts)
+
+
+# The right-click menu on a bank or account: every button but Add a bank, in order.
+CONTEXT_ACTIONS: Final = (
+    "relogin",
+    "accounts",
+    "rename",
+    "group",
+    "rename_group",
+    "include",
+    "replace",
+    "purge",
+    "disconnect",
+)
 
 
 def bank_actions(b: BankRow, *, worker_busy: bool) -> frozenset[BankAction]:

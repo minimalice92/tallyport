@@ -46,6 +46,11 @@ class WorkerServices(Protocol):
 
     def finish_run(self, run_id: int, result: str, error_summary: str | None) -> None: ...
 
+    def close_interrupted_runs(self) -> int:
+        """Mark runs left running by a killed worker as failed; called with the sync
+        locks held, so none of them can still be running. Returns how many."""
+        ...
+
     def sync_engine(self, run_id: int) -> SyncEngine:
         """The engine for this run. It commits banks but never begins or finishes the
         run itself (the worker does)."""

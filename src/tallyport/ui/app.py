@@ -75,6 +75,7 @@ class TrayApp:  # pragma: no cover (needs a display; gui marker and hands-on che
             pages.page_factories(),
             close_to_tray=self._close_to_tray,
             on_quit=self.quit,
+            on_help=self.show_help,
         )
         self.power = WxPowerEvents(self.window)
         self.power.on_resume(self.controller.on_wake)
