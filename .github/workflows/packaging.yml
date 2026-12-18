@@ -170,5 +170,14 @@ jobs:
           TAG: ${{ github.ref_name }}
         shell: pwsh
         run: |
+          # Title and notes from the annotated tag, read through the API: this job has no
+          # checkout, and gh refuses --notes-from-tag together with --repo (0.9.0/0.9.1).
+          $ref = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$env:TAG" | ConvertFrom-Json
+          if ($ref.object.type -ne 'tag') { throw "release tags must be annotated (git tag -a)" }
+          $msg = (gh api "repos/$env:GITHUB_REPOSITORY/git/tags/$($ref.object.sha)" | ConvertFrom-Json).message
+          $msg = ($msg -split '-----BEGIN (PGP|SSH) SIGNATURE-----')[0].TrimEnd()
+          $lines = $msg -split "`r?`n"
+          $title = $lines[0].Trim()
+          (($lines | Select-Object -Skip 1) -join "`n").Trim() | Set-Content -Encoding utf8 notes.md
           $assets = @(Get-ChildItem dist/*setup*.exe) + @("dist/SHA256SUMS.txt", "dist/sbom.cdx.json")
-          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --verify-tag --notes-from-tag $assets
+          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --verify-tag --title $title --notes-file notes.md $assets
