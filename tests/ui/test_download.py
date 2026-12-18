@@ -62,7 +62,7 @@ def test_verified_download(tmp_path: Path) -> None:
         (rel(), github(body=BODY + b"x"), "UPDATE_CHECKSUM_MISMATCH"),
         (rel(), github(cdn="https://evil.example/setup.exe"), "UPDATE_BAD_HOST"),
         (rel(), github(cdn="http://objects.githubusercontent.com/x"), "UPDATE_BAD_HOST"),
-        (rel(url="https://evil.example/tallyport-setup.exe"), github(), "UPDATE_BAD_HOST"),
+        (rel(url=f"https://evil.example/{NAME}"), github(), "UPDATE_BAD_HOST"),
         (rel(url=URL.replace("-setup.exe", ".zip")), github(), "UPDATE_NOT_INSTALLER"),
         (rel(), lambda req: httpx.Response(404), "UPDATE_HTTP_404"),
         (
