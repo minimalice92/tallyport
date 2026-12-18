@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Monthly: the dependency audit against OSV.dev, and the watch for a new
+# sqlcipher3-wheels release (its SQLCipher and OpenSSL are invisible to advisory
+# feeds). A failed run emails the owner, which is the reminder. No secrets.
+name: Watch
+
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+          architecture: x64
+
+      - name: Dependency audit
+        run: python tools/audit_deps.py
+
+      - name: New sqlcipher3-wheels release (SQLCipher / OpenSSL inside)
+        run: python tools/audit_deps.py --watch

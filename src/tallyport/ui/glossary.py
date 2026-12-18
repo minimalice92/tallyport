@@ -452,6 +452,11 @@ TEXT: Final[Mapping[str, str]] = {
     "update.download": "&Download",
     "update.notes_title": "What's new in {version}",
     "update.no_notes": "The release has no notes.",
+    "update.downloading": "Downloading version {version}…",
+    "update.failed": "The update could not be downloaded or did not pass its check, "
+    "so it was not run.",
+    "update.failed_action": "The release page is open in your browser: download the "
+    "installer there.",
     "update.notify.title": "{app} {version} is available",
     "update.notify.body": "Open {app} to see what's new and download it.",
     # --- AI access (F35) ----------------------------------------------------------------

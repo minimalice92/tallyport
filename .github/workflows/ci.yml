@@ -60,6 +60,9 @@ jobs:
           python tools/licenses.py check
           python tools/licenses.py notices --check
 
+      - name: Dependency audit (every pinned package against OSV.dev)
+        run: python tools/audit_deps.py
+
       - name: Repository checks
         run: python tools/repo_checks.py all
 

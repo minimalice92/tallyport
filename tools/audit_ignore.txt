@@ -1,0 +1,2 @@
+# Advisories accepted on purpose by tools/audit_deps.py: one per line, "ID  reason".
+# Every entry needs a reason and should name the backlog item that removes it.

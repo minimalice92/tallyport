@@ -6,6 +6,16 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Review R6 (security, before M9)
+
+No critical findings. Fixed:
+
+- **I1 Verified update download:** Download now fetches the installer, checks its SHA-256 against the digest GitHub recorded for the release asset, and runs it only if they match (redirects only to GitHub's download hosts; size capped). Before, it only opened the link in the browser, while the plan and docs promised the check.
+- **I2 Dependency audit:** `tools/audit_deps.py` checks every pinned package against OSV.dev in CI and in a monthly workflow, which also flags a new sqlcipher3-wheels release (its SQLCipher and OpenSSL are invisible to advisory feeds). Standard library only.
+- **M1 Link page port:** the Link page's server binds its port exclusively, like the MCP server, so no other process can share it and race for the public token.
+
+Minor findings M2–M8 are in docs/BACKLOG.md.
+
 ### Integration gate: fixes from the owner's checklist
 
 - **"Busy with a sync" for no reason:** the background update check asked the controller whether it was busy in a way that also showed that message, so it appeared every few minutes during a sync. Background checks now ask quietly.

@@ -1,22 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
 """App updates (F17): once a day the tray runs `worker check-update` hidden (the
 worker itself skips when not due), reads lane D's cached result, and shows a quiet
-line on the General tab with What's new and Download. Download only opens the
-release link in the default browser: the app never downloads or installs anything.
-One notification per new version."""
+line on the General tab with What's new and Download. Download fetches the
+installer, checks its SHA-256 against the release (ui.download) and only then runs
+it; if that fails it says why and opens the release page instead. Nothing is ever
+installed without that click. One notification per new version."""
 
 from __future__ import annotations
 
 import logging
+import threading
 import webbrowser
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from tallyport import branding
 from tallyport.contracts.platform import NotificationKind, Notifier
 from tallyport.contracts.services import ReleaseInfo
 from tallyport.contracts.settings import SettingsStore
 from tallyport.contracts.worker import Command
+from tallyport.ui import download
+from tallyport.ui.errors import UserMessage
+from tallyport.ui.glossary import t
 from tallyport.ui.uistate import UiState, UiStateFile
 
 if TYPE_CHECKING:
@@ -41,13 +48,96 @@ def safe_url(url: str) -> bool:
     return parts.scheme == "https" and (parts.hostname or "") in DOWNLOAD_HOSTS
 
 
-def open_download(release: ReleaseInfo, opener: Callable[[str], object] = webbrowser.open) -> bool:
-    """Open the release page or installer link in the browser for the user to click."""
-    if not safe_url(release.url):
+def release_page(release: ReleaseInfo) -> str:
+    """The release's page on GitHub (never the installer link itself)."""
+    return f"{branding.SOURCE_URL}/releases/tag/v{release.version}"
+
+
+def open_release_page(
+    release: ReleaseInfo, opener: Callable[[str], object] = webbrowser.open
+) -> bool:
+    page = release_page(release)
+    if not safe_url(page):
         log.warning("refused to open an unexpected update link")
         return False
-    opener(release.url)
+    opener(page)
     return True
+
+
+def _thread(fn: Callable[[], None]) -> None:  # pragma: no cover (real thread)
+    threading.Thread(target=fn, name="update-download", daemon=True).start()
+
+
+class UpdateInstall:
+    """Download → verify → run, off the UI thread. `post` runs a callable on the UI
+    thread (wx.CallAfter); `tell` shows a message; `on_finish` runs when it is over,
+    whatever the outcome."""
+
+    def __init__(
+        self,
+        folder: Path,
+        post: Callable[[Callable[[], None]], object],
+        tell: Callable[[UserMessage], None],
+        *,
+        fetch: Callable[..., Path] = download.fetch_verified,
+        run: Callable[[Path], None] = download.run_installer,
+        opener: Callable[[str], object] = webbrowser.open,
+        spawn: Callable[[Callable[[], None]], None] = _thread,
+    ) -> None:
+        self.folder = folder
+        self.post = post
+        self.tell = tell
+        self.fetch = fetch
+        self.run = run
+        self.opener = opener
+        self.spawn = spawn
+        self.running = False
+
+    def start(
+        self,
+        release: ReleaseInfo,
+        *,
+        on_progress: Callable[[int, int | None], None] | None = None,
+        on_finish: Callable[[], None] | None = None,
+    ) -> bool:
+        if self.running:
+            return False
+        self.running = True
+
+        def work() -> None:
+            path: Path | None = None
+            code: str | None = None
+            try:
+                path = self.fetch(release, self.folder, on_progress=on_progress)
+            except download.UpdateDownloadError as ex:
+                code = ex.code
+            except Exception:
+                log.exception("update download failed")
+                code = "UPDATE_FAILED"
+            self.post(lambda: self._done(release, path, code, on_finish))
+
+        self.spawn(work)
+        return True
+
+    def _done(
+        self,
+        release: ReleaseInfo,
+        path: Path | None,
+        code: str | None,
+        on_finish: Callable[[], None] | None,
+    ) -> None:
+        self.running = False
+        if path is not None:
+            try:
+                self.run(path)
+            except OSError:
+                log.exception("could not start the installer")
+                code = "UPDATE_START_FAILED"
+        if code is not None:
+            self.tell(UserMessage(t("update.failed"), t("update.failed_action"), code))
+            open_release_page(release, self.opener)
+        if on_finish is not None:
+            on_finish()
 
 
 def wants_update_notice(settings: SettingsStore) -> bool:

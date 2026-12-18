@@ -7,6 +7,7 @@ import datetime as dt
 from pathlib import Path
 from typing import Any
 
+from tallyport import branding
 from tallyport.contracts.platform import NotificationKind
 from tallyport.contracts.services import ReleaseInfo
 from tallyport.ui import updates as up
@@ -44,9 +45,8 @@ def test_safe_url_and_download() -> None:
     assert not up.safe_url("http://github.com/x")
     assert not up.safe_url("https://evil.example/app-setup.exe")
     opened: list[str] = []
-    assert up.open_download(REL, opened.append) and opened == [REL.url]
-    bad = ReleaseInfo("1", "https://evil.example/x.exe", REL.published_at, None, "")
-    assert not up.open_download(bad, opened.append) and opened == [REL.url]
+    assert up.open_release_page(REL, opened.append)
+    assert opened == [f"{branding.SOURCE_URL}/releases/tag/v{REL.version}"]
 
 
 def test_wants_notice() -> None:
@@ -137,3 +137,42 @@ def test_watcher_says_nothing_while_a_sync_runs(
     ctl.syncing = False
     w.status_changed()
     assert "check-update" in spawner.last.args and told == []
+
+
+def test_update_install_runs_only_a_verified_installer(tmp_path: Path) -> None:
+    from tallyport.ui.download import UpdateDownloadError
+
+    posted: list[Any] = []
+    told: list[Any] = []
+    ran: list[Path] = []
+    opened: list[str] = []
+    finished: list[int] = []
+    good = tmp_path / "app-setup.exe"
+
+    def fetch_ok(release: Any, folder: Path, on_progress: Any = None) -> Path:
+        return good
+
+    inst = up.UpdateInstall(
+        tmp_path,
+        posted.append,
+        told.append,
+        fetch=fetch_ok,
+        run=ran.append,
+        opener=opened.append,
+        spawn=lambda fn: fn(),
+    )
+    assert inst.start(REL, on_finish=lambda: finished.append(1))
+    assert inst.running and not inst.start(REL)  # one at a time
+    posted.pop()()
+    assert ran == [good] and told == [] and opened == [] and finished == [1]
+    assert not inst.running
+
+    def fetch_bad(release: Any, folder: Path, on_progress: Any = None) -> Path:
+        raise UpdateDownloadError("UPDATE_CHECKSUM_MISMATCH")
+
+    inst.fetch = fetch_bad
+    assert inst.start(REL)
+    posted.pop()()
+    assert ran == [good]  # nothing run
+    assert told[-1].error_code == "UPDATE_CHECKSUM_MISMATCH"
+    assert opened == [up.release_page(REL)]  # the page, never the installer link
