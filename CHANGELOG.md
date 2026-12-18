@@ -6,6 +6,9 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+- **Release workflow:** the release job reads the title and notes of the annotated tag through the API. `gh release create --notes-from-tag` refuses `--repo`, and the job has no checkout, so 0.9.1's publish step failed and the release was published by hand from that run's verified artifacts and attestations.
+- **README:** the status note links to the 0.9 beta.
+
 ## [0.9.1] - 2026-12-17
 
 The first public beta (0.9.0 was tagged but never published).
