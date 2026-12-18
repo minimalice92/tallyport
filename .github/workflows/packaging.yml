@@ -141,7 +141,9 @@ jobs:
           retention-days: 14
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v') && github.event.repository.fork == false
+    # Only this repository publishes. Not `repository.fork == false`: GitHub marks this
+    # repository itself as a fork of mbafford/plaid-sync, so that was never true.
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'minimalice92/tallyport'
     needs: build
     runs-on: windows-2025
     timeout-minutes: 15

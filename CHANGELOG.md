@@ -6,9 +6,15 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-17
+
+The first public beta (0.9.0 was tagged but never published).
+
+- **Release workflow:** the release job and the live Sandbox job checked `repository.fork == false`, but GitHub marks this repository as a fork of mbafford/plaid-sync, so neither ever ran. Both now check the repository name.
+
 ## [0.9.0] - 2026-12-17
 
-First public beta: everything in M1–M8 and M11, after the integration gate and reviews R1–R6. Unsigned (Windows SmartScreen warns). Real-bank use (M9) starts with this build; 1.0 follows after 30 days and review R7.
+Tagged but never published (the release job did not run; see 0.9.1). Everything in M1–M8 and M11, after the integration gate and reviews R1–R6. Unsigned (Windows SmartScreen warns). Real-bank use (M9) starts with this build; 1.0 follows after 30 days and review R7.
 
 ### Review R6 (security, before M9)
 

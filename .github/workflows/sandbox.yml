@@ -13,7 +13,9 @@ permissions:
 
 jobs:
   sandbox:
-    if: github.event.repository.fork == false
+    # Only this repository (GitHub marks it a fork of mbafford/plaid-sync, so
+    # `repository.fork == false` never held and this job never ran).
+    if: github.repository == 'minimalice92/tallyport'
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:

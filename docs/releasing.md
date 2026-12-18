@@ -89,5 +89,5 @@ A new app ID is a new product: a separate install that shares nothing with the o
 ## If a release is bad
 
 - Mark the GitHub release as a pre-release or delete its assets so the update check stops offering it (the check ignores drafts and pre-releases).
-- Fix forward with a new patch version. Never re-use a version number or move a tag.
+- Fix forward with a new patch version. Never re-use a version number or move a tag. (v0.9.0 is such a tag: its release job never ran, and 0.9.1 was published instead.)
 - Database migrations are forward-only, and every upgrade backs up first; users who must go back restore the pre-upgrade backup with the previous release.
