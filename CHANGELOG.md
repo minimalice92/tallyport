@@ -6,6 +6,10 @@ All notable changes to Tallyport are recorded here, in [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-17
+
+First public beta: everything in M1–M8 and M11, after the integration gate and reviews R1–R6. Unsigned (Windows SmartScreen warns). Real-bank use (M9) starts with this build; 1.0 follows after 30 days and review R7.
+
 ### Review R6 (security, before M9)
 
 No critical findings. Fixed:

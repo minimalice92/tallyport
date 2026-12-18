@@ -4,7 +4,7 @@
 
 [project]
 name = "tallyport"
-version = "0.0.0"
+version = "0.9.0"
 description = "Keeps an encrypted local copy of your bank data current through Plaid."
 license = "Apache-2.0"
 requires-python = ">=3.14,<3.15"
