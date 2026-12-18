@@ -131,4 +131,4 @@ Add `--format csv` or `--format json` for other formats. The [integration guide]
 - Glance at the tray now and then: green means all is well.
 - Re-login when a bank asks; consent at some banks runs out after a while, and Tallyport warns you 14 and 3 days before.
 - Make sure backups land somewhere other than this PC's own drive.
-- When a new version is out, Tallyport shows a notice. Updates never install on their own.
+- When a new version is out, Tallyport shows a notice on the General tab. **Download** fetches the installer, checks it against the fingerprint (SHA-256) GitHub published for that release, and only then starts it; if the check fails, nothing runs and the release page opens instead. Updates never install on their own.

@@ -511,3 +511,22 @@ def test_page_text_comes_from_the_glossary() -> None:
     finally:
         p.close()
     assert "&lt;link.page_title&gt;" in body and "<link.page_title>" not in body
+
+
+def test_link_port_is_not_shared() -> None:
+    """R6 M1: another socket can't bind the Link page's port while it listens."""
+    import socket
+
+    p = LinkPage("link-sandbox-x", lambda r: (True, "link.done"))
+    try:
+        other = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            # The attack: SO_REUSEADDR lets a Windows socket share a port in use
+            # unless the listener is exclusive.
+            other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            with pytest.raises(OSError):
+                other.bind(("127.0.0.1", p.port))
+        finally:
+            other.close()
+    finally:
+        p.close()

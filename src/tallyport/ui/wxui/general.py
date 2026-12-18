@@ -14,7 +14,7 @@ from tallyport.ui.controller import TrayController
 from tallyport.ui.general import general_model
 from tallyport.ui.glossary import t
 from tallyport.ui.progresswatch import GAUGE_RANGE
-from tallyport.ui.updates import open_download
+from tallyport.ui.updates import UpdateInstall
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +45,9 @@ class GeneralPage(wx.Panel):  # pragma: no cover (needs a display)
         self.cancel_btn = wx.Button(self, label=t("general.cancel"))
         self.sync_btn.Bind(wx.EVT_BUTTON, self._on_sync)
         self.cancel_btn.Bind(wx.EVT_BUTTON, lambda _e: self.c.cancel_sync())
+        self.installer = UpdateInstall(
+            controller.s.identity.data_dir() / "updates", wx.CallAfter, controller.tell
+        )
         self.update_row = wx.BoxSizer(wx.HORIZONTAL)
         self.update_text = wx.StaticText(self)
         self.notes_btn = wx.Button(self, label=t("update.whats_new"))
@@ -111,11 +114,34 @@ class GeneralPage(wx.Panel):  # pragma: no cover (needs a display)
 
     def _on_notes(self, _e: wx.CommandEvent) -> None:
         if self.c.release is not None:
-            show_notes(self, self.c.release)
+            show_notes(self, self.c.release, self.start_update)
 
     def _on_download(self, _e: wx.CommandEvent) -> None:
-        if self.c.release is not None:
-            open_download(self.c.release)
+        self.start_update()
+
+    def start_update(self) -> None:
+        """Download the installer, verify its SHA-256 against the release, run it."""
+        release = self.c.release
+        if release is None:
+            return
+
+        def progress(done: int, total: int | None) -> None:
+            pct = f" {done * 100 // total}%" if total else ""
+            wx.CallAfter(
+                self._set_update_text, t("update.downloading", version=release.version) + pct
+            )
+
+        def finished() -> None:
+            self.download_btn.Enable()
+            self.refresh()
+
+        if self.installer.start(release, on_progress=progress, on_finish=finished):
+            self.download_btn.Disable()
+            self._set_update_text(t("update.downloading", version=release.version))
+
+    def _set_update_text(self, text: str) -> None:
+        if self.update_text:
+            self.update_text.SetLabel(text)
 
     def progress_changed(self) -> None:
         p = self.c.progress
@@ -145,9 +171,11 @@ class GeneralPage(wx.Panel):  # pragma: no cover (needs a display)
         pass
 
 
-def show_notes(parent: Any, release: Any) -> None:  # pragma: no cover (needs a display)
+def show_notes(  # pragma: no cover (needs a display)
+    parent: Any, release: Any, start_update: Callable[[], None]
+) -> None:
     """What's new: the release notes (Markdown) rendered like Help; links open in
-    the browser. Download is offered here too; nothing is fetched by the app."""
+    the browser. Download here starts the same verified download as on the tab."""
     from tallyport.ui import helpdoc
     from tallyport.ui.wxui.help import _Html
 
@@ -163,7 +191,12 @@ def show_notes(parent: Any, release: Any) -> None:  # pragma: no cover (needs a 
     root.Add(html, 1, wx.EXPAND | wx.ALL, gap)
     row = wx.BoxSizer(wx.HORIZONTAL)
     download = wx.Button(dlg, label=t("update.download"))
-    download.Bind(wx.EVT_BUTTON, lambda _e: open_download(release))
+
+    def on_download(_e: Any) -> None:
+        dlg.EndModal(wx.ID_OK)
+        start_update()
+
+    download.Bind(wx.EVT_BUTTON, on_download)
     close = wx.Button(dlg, wx.ID_CLOSE, t("button.close"))
     close.Bind(wx.EVT_BUTTON, lambda _e: dlg.EndModal(wx.ID_CLOSE))
     dlg.SetEscapeId(wx.ID_CLOSE)

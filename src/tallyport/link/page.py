@@ -23,6 +23,8 @@ import html
 import json
 import logging
 import secrets
+import socket
+import socketserver
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -91,6 +93,25 @@ document.getElementById("open").onclick = () => handler.open();
 """
 
 
+class _ExclusiveServer(ThreadingHTTPServer):
+    """The Link page's server: its port is never shared (R6 M1). Windows lets another
+    socket bind a port in use unless it is exclusive, and the stock server sets
+    SO_REUSEADDR, so a process could race for the POST carrying the public token."""
+
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        # TCPServer's bind, without HTTPServer's slow getfqdn lookup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = (
+            str(self.server_address[0]),
+            int(self.server_address[1]),
+        )
+
+
 @dataclass(frozen=True)
 class PageResult:
     """What the page reported: success with a public token, Link's exit, or timeout."""
@@ -149,7 +170,7 @@ class LinkPage:
         self.result: PageResult | None = None
         self._done = threading.Event()
         self._lock = threading.Lock()
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        self._httpd = _ExclusiveServer(("127.0.0.1", 0), self._handler())
         self._httpd.daemon_threads = True
         self.port: int = self._httpd.server_address[1]
 
